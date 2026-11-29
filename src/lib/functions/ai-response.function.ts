@@ -172,6 +172,7 @@ export async function* fetchAIResponse(params: {
   userMessage: string;
   imagesBase64?: string[];
   signal?: AbortSignal;
+  maxTokens?: number;
 }): AsyncIterable<string> {
   try {
     const {
@@ -182,6 +183,7 @@ export async function* fetchAIResponse(params: {
       userMessage,
       imagesBase64 = [],
       signal,
+      maxTokens,
     } = params;
 
     // Check if already aborted
@@ -288,6 +290,12 @@ export async function* fetchAIResponse(params: {
         } else {
           bodyObj.stream = true;
         }
+      }
+    }
+
+    if (typeof maxTokens === "number" && maxTokens > 0) {
+      if (typeof bodyObj === "object" && bodyObj !== null) {
+        bodyObj.max_tokens = maxTokens;
       }
     }
 

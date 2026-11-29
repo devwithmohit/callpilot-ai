@@ -213,6 +213,7 @@ export const SystemAudio = (props: useSystemAudioType) => {
           side="bottom"
           className="select-none w-screen p-0 border shadow-lg overflow-hidden border-input/50"
           sideOffset={8}
+          onInteractOutside={(e) => e.preventDefault()}
         >
           <div className="flex flex-col h-[calc(100vh-4rem)] overflow-hidden">
             {/* Header - Mode Switcher + Actions */}
@@ -376,7 +377,13 @@ export const SystemAudio = (props: useSystemAudioType) => {
                     />
 
                     {/* Live Sales Co-Pilot HUD */}
-                    {preCallContext.enabled && (
+                    {(preCallContext.enabled ||
+                      salesHudState.phase > 1 ||
+                      salesHudState.keywords.length > 0 ||
+                      salesHudState.checklist.problem ||
+                      salesHudState.checklist.budget ||
+                      salesHudState.checklist.decisionMaker ||
+                      salesHudState.checklist.timeline) && (
                       <SalesHud state={salesHudState} />
                     )}
 

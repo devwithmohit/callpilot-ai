@@ -18,6 +18,7 @@ pub fn setup_main_window(app: &mut App) -> Result<(), Box<dyn std::error::Error>
         .ok_or("No window found")?;
 
     position_window_top_center(&window, TOP_OFFSET)?;
+    let _ = window.set_always_on_top(true);
 
     // Set window as non-focusable on Windows
     // #[cfg(target_os = "windows")]

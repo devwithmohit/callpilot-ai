@@ -47,9 +47,9 @@ COACHING RULES:
 - Pin up to 6 exact client pain/domain phrases in keywords for mirroring.
 
 MANDATORY OUTPUT FORMAT:
-Start EVERY response with a single-line JSON block wrapped in <hud>{...}</hud> with these exact keys:
-{"phase":1|2|3|4,"phaseLabel":"string","checklist":{"problem":boolean,"budget":boolean,"decisionMaker":boolean,"timeline":boolean},"keywords":["string"],"closingSignal":"continue"|"push_close"|"wrap_up","signalReason":"string"}
-Immediately after </hud>, output ONLY the 2–3 short markdown bullet cues.${preCallSection}`;
+1. Output ONLY 2 ultra-short markdown bullet cues FIRST (max 6–8 words per bullet, zero preamble).
+2. At the VERY END of your response, on a new line, output a single-line JSON block wrapped in <hud>{...}</hud> with these exact keys:
+<hud>{"phase":1|2|3|4,"phaseLabel":"string","checklist":{"problem":boolean,"budget":boolean,"decisionMaker":boolean,"timeline":boolean},"keywords":["string"],"closingSignal":"continue"|"push_close"|"wrap_up","signalReason":"string"}</hud>${preCallSection}`;
 }
 
 export const POST_CALL_SUMMARY_PROMPT = `You are a B2B sales strategist. Based on the discovery call transcript and context, produce a concise post-call report in clean markdown with these 4 sections:

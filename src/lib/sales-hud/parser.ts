@@ -70,40 +70,62 @@ function sanitizeHud(raw: unknown): Partial<SalesHudState> | null {
   return result;
 }
 
+function findPartialHudStart(text: string): number {
+  const openIdx = text.indexOf("<hud");
+  if (openIdx !== -1) {
+    return openIdx;
+  }
+
+  // Check if the tail of the stream is a partial "<hud>" prefix: "<", "<h", "<hu"
+  const lastLt = text.lastIndexOf("<");
+  if (lastLt !== -1) {
+    const tail = text.slice(lastLt);
+    if (tail.length < 5 && "<hud>".startsWith(tail)) {
+      return lastLt;
+    }
+  }
+
+  return -1;
+}
+
 export function extractHudFromStream(rawText: string): HudParseResult {
   if (!rawText) {
     return { hud: null, cleanMarkdown: "", isPendingHud: false };
   }
 
-  const trimmedStart = rawText.trimStart();
-  const openIdx = trimmedStart.indexOf("<hud>");
-  const closeIdx = trimmedStart.indexOf("</hud>");
-
-  // Partial <hud opening tag before '>' or before '</hud>' arrives
-  if (
-    closeIdx === -1 &&
-    (trimmedStart.startsWith("<hud") ||
-      (trimmedStart.length < 5 && "<hud>".startsWith(trimmedStart)))
-  ) {
-    return { hud: null, cleanMarkdown: "", isPendingHud: true };
-  }
+  const openIdx = rawText.indexOf("<hud>");
+  const closeIdx = rawText.indexOf("</hud>");
 
   if (openIdx !== -1 && closeIdx > openIdx) {
-    const jsonStr = trimmedStart.slice(openIdx + 5, closeIdx).trim();
-    const afterHud = trimmedStart.slice(closeIdx + 6).replace(/^\s*\n/, "");
+    const jsonStr = rawText.slice(openIdx + 5, closeIdx).trim();
+    const beforeHud = rawText.slice(0, openIdx).trimEnd();
+    const afterHud = rawText.slice(closeIdx + 6).trimStart();
+    const cleanMarkdown = [beforeHud, afterHud].filter(Boolean).join("\n").trim();
 
     try {
       const parsed = JSON.parse(jsonStr);
       return {
         hud: sanitizeHud(parsed),
-        cleanMarkdown: afterHud,
+        cleanMarkdown,
         isPendingHud: false,
       };
     } catch {
       return {
         hud: null,
-        cleanMarkdown: afterHud,
+        cleanMarkdown,
         isPendingHud: false,
+      };
+    }
+  }
+
+  // Check for trailing partial <hud... block before </hud> arrives
+  if (closeIdx === -1) {
+    const partialIdx = findPartialHudStart(rawText);
+    if (partialIdx !== -1) {
+      return {
+        hud: null,
+        cleanMarkdown: rawText.slice(0, partialIdx).trimEnd(),
+        isPendingHud: true,
       };
     }
   }

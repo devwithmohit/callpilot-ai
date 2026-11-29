@@ -120,11 +120,11 @@ export const SettingsPanel = ({
       hop_size: 1024,
       sensitivity_rms: 0.012,
       peak_threshold: 0.035,
-      silence_chunks: 45,
+      silence_chunks: 20,
       min_speech_chunks: 7,
       pre_speech_chunks: 12,
       noise_gate_threshold: 0.003,
-      max_recording_duration_secs: 180,
+      max_recording_duration_secs: 8,
     };
     onUpdateVadConfig(defaultConfig);
   };
@@ -152,77 +152,8 @@ export const SettingsPanel = ({
       {/* Settings Content */}
       {isOpen && (
         <div className="px-3 pb-3 space-y-4">
-          {/* Recording Settings Section */}
-          <div className="space-y-3">
-            <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-              Recording
-            </h4>
-
-            {/* Sensitivity Presets - Only for VAD mode */}
-            {vadConfig.enabled && (
-              <div className="space-y-2">
-                <Label className="text-xs font-medium">
-                  Speech Sensitivity
-                </Label>
-                <div className="flex gap-2">
-                  {(
-                    Object.entries(SENSITIVITY_PRESETS) as [
-                      SensitivityPreset,
-                      (typeof SENSITIVITY_PRESETS)[SensitivityPreset]
-                    ][]
-                  ).map(([key, preset]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => handlePresetChange(key)}
-                      className={cn(
-                        "flex-1 px-3 py-2 rounded-lg text-xs font-medium transition-all border",
-                        currentPreset === key
-                          ? "bg-primary text-primary-foreground border-primary"
-                          : "bg-background border-border hover:bg-accent"
-                      )}
-                    >
-                      {preset.label}
-                    </button>
-                  ))}
-                </div>
-                <p className="text-[10px] text-muted-foreground">
-                  {currentPreset === "custom"
-                    ? "Custom sensitivity values"
-                    : SENSITIVITY_PRESETS[currentPreset as SensitivityPreset]
-                        .description}
-                </p>
-              </div>
-            )}
-
-            {/* Max Duration - Only for Manual mode */}
-            {!vadConfig.enabled && (
-              <div className="space-y-2">
-                <Label className="text-xs font-medium flex items-center justify-between">
-                  <span>Max Recording Duration</span>
-                  <span className="text-muted-foreground font-normal">
-                    {Math.round(vadConfig.max_recording_duration_secs / 60)} min
-                  </span>
-                </Label>
-                <Slider
-                  value={[vadConfig.max_recording_duration_secs / 60]}
-                  onValueChange={([value]) =>
-                    onUpdateVadConfig({
-                      ...vadConfig,
-                      max_recording_duration_secs: Math.round(value * 60),
-                    })
-                  }
-                  min={1}
-                  max={3}
-                  step={0.5}
-                  className="w-full"
-                />
-              </div>
-            )}
-          </div>
-
           {/* B2B Sales Co-Pilot & Pre-Call Research */}
-          <div className="space-y-3 pt-3 border-t border-border/50">
+          <div className="space-y-3">
             <div className="flex items-center justify-between gap-4">
               <div className="flex-1">
                 <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
@@ -328,6 +259,75 @@ export const SettingsPanel = ({
                     className="min-h-16 resize-none text-xs"
                   />
                 </div>
+              </div>
+            )}
+          </div>
+
+          {/* Recording Settings Section */}
+          <div className="space-y-3 pt-3 border-t border-border/50">
+            <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+              Recording
+            </h4>
+
+            {/* Sensitivity Presets - Only for VAD mode */}
+            {vadConfig.enabled && (
+              <div className="space-y-2">
+                <Label className="text-xs font-medium">
+                  Speech Sensitivity
+                </Label>
+                <div className="flex gap-2">
+                  {(
+                    Object.entries(SENSITIVITY_PRESETS) as [
+                      SensitivityPreset,
+                      (typeof SENSITIVITY_PRESETS)[SensitivityPreset]
+                    ][]
+                  ).map(([key, preset]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => handlePresetChange(key)}
+                      className={cn(
+                        "flex-1 px-3 py-2 rounded-lg text-xs font-medium transition-all border",
+                        currentPreset === key
+                          ? "bg-primary text-primary-foreground border-primary"
+                          : "bg-background border-border hover:bg-accent"
+                      )}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[10px] text-muted-foreground">
+                  {currentPreset === "custom"
+                    ? "Custom sensitivity values"
+                    : SENSITIVITY_PRESETS[currentPreset as SensitivityPreset]
+                        .description}
+                </p>
+              </div>
+            )}
+
+            {/* Max Duration - Only for Manual mode */}
+            {!vadConfig.enabled && (
+              <div className="space-y-2">
+                <Label className="text-xs font-medium flex items-center justify-between">
+                  <span>Max Recording Duration</span>
+                  <span className="text-muted-foreground font-normal">
+                    {Math.round(vadConfig.max_recording_duration_secs / 60)} min
+                  </span>
+                </Label>
+                <Slider
+                  value={[vadConfig.max_recording_duration_secs / 60]}
+                  onValueChange={([value]) =>
+                    onUpdateVadConfig({
+                      ...vadConfig,
+                      max_recording_duration_secs: Math.round(value * 60),
+                    })
+                  }
+                  min={1}
+                  max={3}
+                  step={0.5}
+                  className="w-full"
+                />
               </div>
             )}
           </div>

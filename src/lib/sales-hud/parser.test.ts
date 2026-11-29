@@ -12,29 +12,40 @@ import {
 } from "./prompt.ts";
 import { DEFAULT_PRE_CALL_CONTEXT } from "./types.ts";
 
-test("extractHudFromStream buffers partial <hud> chunks without leaking JSON", () => {
-  const partial1 = "<hu";
+test("extractHudFromStream streams cues first and buffers trailing partial <hud> chunks", () => {
+  const firstCue = "- Ask: How many hours weekly?";
+  assert.deepEqual(extractHudFromStream(firstCue), {
+    hud: null,
+    cleanMarkdown: "- Ask: How many hours weekly?",
+    isPendingHud: false,
+  });
+
+  const partial1 = "- Ask: How many hours weekly?\n<hu";
   assert.deepEqual(extractHudFromStream(partial1), {
     hud: null,
-    cleanMarkdown: "",
+    cleanMarkdown: "- Ask: How many hours weekly?",
     isPendingHud: true,
   });
 
-  const partial2 = '<hud>{"phase":2,"phaseLabel":"Discovery"';
+  const partial2 =
+    '- Ask: How many hours weekly?\n<hud>{"phase":2,"phaseLabel":"Discovery"';
   assert.deepEqual(extractHudFromStream(partial2), {
     hud: null,
-    cleanMarkdown: "",
+    cleanMarkdown: "- Ask: How many hours weekly?",
     isPendingHud: true,
   });
 });
 
-test("extractHudFromStream parses complete <hud> block and strips markdown", () => {
+test("extractHudFromStream parses trailing <hud> block and strips it from markdown", () => {
   const complete =
-    '<hud>{"phase":2,"phaseLabel":"Diagnostic Discovery","checklist":{"problem":true,"budget":false,"decisionMaker":false,"timeline":false},"keywords":["manual reporting","Q3 bottleneck"],"closingSignal":"continue","signalReason":"Strong pain signal"}</hud>\n- Ask: How many hours weekly?\n- Probe: Who owns the budget?';
+    '- Ask: How many hours weekly?\n- Probe: Who owns the budget?\n<hud>{"phase":2,"phaseLabel":"Diagnostic Discovery","checklist":{"problem":true,"budget":false,"decisionMaker":false,"timeline":false},"keywords":["manual reporting","Q3 bottleneck"],"closingSignal":"continue","signalReason":"Strong pain signal"}</hud>';
 
   const result = extractHudFromStream(complete);
   assert.equal(result.isPendingHud, false);
-  assert.equal(result.cleanMarkdown, "- Ask: How many hours weekly?\n- Probe: Who owns the budget?");
+  assert.equal(
+    result.cleanMarkdown,
+    "- Ask: How many hours weekly?\n- Probe: Who owns the budget?"
+  );
   assert.deepEqual(result.hud, {
     phase: 2,
     phaseLabel: "Diagnostic Discovery",
@@ -50,8 +61,8 @@ test("extractHudFromStream parses complete <hud> block and strips markdown", () 
   });
 });
 
-test("extractHudFromStream handles malformed JSON gracefully without throwing", () => {
-  const malformed = "<hud>{bad json</hud>\n- Fallback cue";
+test("extractHudFromStream handles malformed trailing JSON gracefully without throwing", () => {
+  const malformed = "- Fallback cue\n<hud>{bad json</hud>";
   const result = extractHudFromStream(malformed);
 
   assert.equal(result.isPendingHud, false);
