@@ -16,7 +16,6 @@ import {
   Markdown,
 } from "@/components";
 import { check, Update } from "@tauri-apps/plugin-updater";
-import { relaunch } from "@tauri-apps/plugin-process";
 import { useWindowResize } from "@/hooks";
 
 type UpdateState =
@@ -113,14 +112,9 @@ export const Updater = () => {
 
       setUpdateState("ready");
 
-      // Auto-relaunch after a short delay to show success state
-      setTimeout(async () => {
+      // Auto-relaunch disabled in personal build
+      setTimeout(() => {
         if (!UPDATER_ENABLED) return;
-        try {
-          await relaunch();
-        } catch (err) {
-          console.error("Failed to relaunch after update:", err);
-        }
       }, 2000);
     } catch (err) {
       console.error("Failed to download/install update:", err);
