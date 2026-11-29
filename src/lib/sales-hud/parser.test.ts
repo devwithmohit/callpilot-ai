@@ -1,0 +1,123 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  extractHudFromStream,
+  mergeHudState,
+  createInitialHudState,
+} from "./parser.ts";
+import { buildSalesCoPilotPrompt } from "./prompt.ts";
+import { DEFAULT_PRE_CALL_CONTEXT } from "./types.ts";
+
+test("extractHudFromStream buffers partial <hud> chunks without leaking JSON", () => {
+  const partial1 = "<hu";
+  assert.deepEqual(extractHudFromStream(partial1), {
+    hud: null,
+    cleanMarkdown: "",
+    isPendingHud: true,
+  });
+
+  const partial2 = '<hud>{"phase":2,"phaseLabel":"Discovery"';
+  assert.deepEqual(extractHudFromStream(partial2), {
+    hud: null,
+    cleanMarkdown: "",
+    isPendingHud: true,
+  });
+});
+
+test("extractHudFromStream parses complete <hud> block and strips markdown", () => {
+  const complete =
+    '<hud>{"phase":2,"phaseLabel":"Diagnostic Discovery","checklist":{"problem":true,"budget":false,"decisionMaker":false,"timeline":false},"keywords":["manual reporting","Q3 bottleneck"],"closingSignal":"continue","signalReason":"Strong pain signal"}</hud>\n- Ask: How many hours weekly?\n- Probe: Who owns the budget?';
+
+  const result = extractHudFromStream(complete);
+  assert.equal(result.isPendingHud, false);
+  assert.equal(result.cleanMarkdown, "- Ask: How many hours weekly?\n- Probe: Who owns the budget?");
+  assert.deepEqual(result.hud, {
+    phase: 2,
+    phaseLabel: "Diagnostic Discovery",
+    checklist: {
+      problem: true,
+      budget: false,
+      decisionMaker: false,
+      timeline: false,
+    },
+    keywords: ["manual reporting", "Q3 bottleneck"],
+    closingSignal: "continue",
+    signalReason: "Strong pain signal",
+  });
+});
+
+test("extractHudFromStream handles malformed JSON gracefully without throwing", () => {
+  const malformed = "<hud>{bad json</hud>\n- Fallback cue";
+  const result = extractHudFromStream(malformed);
+
+  assert.equal(result.isPendingHud, false);
+  assert.equal(result.hud, null);
+  assert.equal(result.cleanMarkdown, "- Fallback cue");
+});
+
+test("mergeHudState preserves confirmed checklist items and deduplicates keywords up to 6", () => {
+  let state = createInitialHudState();
+
+  state = mergeHudState(state, {
+    phase: 2,
+    phaseLabel: "Diagnostic Discovery",
+    checklist: {
+      problem: true,
+      budget: false,
+      decisionMaker: false,
+      timeline: false,
+    },
+    keywords: ["manual QA", "slow deploys", "compliance"],
+    closingSignal: "continue",
+    signalReason: "Exploring pain",
+  });
+
+  state = mergeHudState(state, {
+    phase: 3,
+    phaseLabel: "Selective Framing",
+    checklist: {
+      problem: false, // should remain true
+      budget: true,
+      decisionMaker: false,
+      timeline: true,
+    },
+    keywords: ["Manual QA", "SOC2", "onboarding lag", "ROI"],
+    closingSignal: "push_close",
+    signalReason: "Budget & timeline confirmed",
+  });
+
+  assert.equal(state.phase, 3);
+  assert.equal(state.checklist.problem, true);
+  assert.equal(state.checklist.budget, true);
+  assert.equal(state.checklist.decisionMaker, false);
+  assert.equal(state.checklist.timeline, true);
+  assert.equal(state.keywords.length, 6);
+  assert.equal(
+    state.keywords.filter((k) => k.toLowerCase() === "manual qa").length,
+    1
+  );
+  assert.equal(state.closingSignal, "push_close");
+});
+
+test("buildSalesCoPilotPrompt injects context only when enabled", () => {
+  const base = "Base prompt";
+  const disabledPrompt = buildSalesCoPilotPrompt(base, {
+    ...DEFAULT_PRE_CALL_CONTEXT,
+    serviceOffer: "AI Audit",
+    enabled: false,
+  });
+  assert.equal(disabledPrompt, base);
+
+  const enabledPrompt = buildSalesCoPilotPrompt(base, {
+    serviceOffer: "B2B Automation",
+    pricingRange: "$5k-$15k",
+    clientNameCompany: "Acme Corp (VP Ops)",
+    clientPainPoints: "Manual invoice entry",
+    callObjective: "Book technical scoping",
+    enabled: true,
+  });
+  assert.match(enabledPrompt, /B2B Automation/);
+  assert.match(enabledPrompt, /\$5k-\$15k/);
+  assert.match(enabledPrompt, /Acme Corp \(VP Ops\)/);
+  assert.match(enabledPrompt, /<hud>\{/);
+});
