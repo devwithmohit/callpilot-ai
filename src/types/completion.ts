@@ -7,9 +7,12 @@ export interface AttachedFile {
   size: number;
 }
 
+export type MessageSource = "client" | "user" | "assistant";
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant" | "system";
+  source?: MessageSource;
   content: string;
   timestamp: number;
   attachedFiles?: AttachedFile[];

@@ -101,14 +101,21 @@ impl SpeakerInput {
 
     // Starts the audio stream.
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    pub fn stream(self) -> SpeakerStream {
+    pub fn stream(self) -> Result<SpeakerStream> {
+        #[cfg(target_os = "windows")]
+        let inner = self.inner.stream()?;
+
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         let inner = self.inner.stream();
-        SpeakerStream { inner }
+
+        Ok(SpeakerStream { inner })
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    pub fn stream(self) -> SpeakerStream {
-        unimplemented!("SpeakerInput::stream is not supported on this platform")
+    pub fn stream(self) -> Result<SpeakerStream> {
+        Err(anyhow::anyhow!(
+            "SpeakerInput::stream is not supported on this platform"
+        ))
     }
 }
 

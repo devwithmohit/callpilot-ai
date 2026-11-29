@@ -1,9 +1,11 @@
 import { useEffect, useState, useCallback, useRef } from "react";
+import { useMicVAD } from "@ricky0123/vad-react";
 import { useWindowResize, useGlobalShortcuts } from ".";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useApp } from "@/contexts";
 import { fetchSTT, fetchAIResponse } from "@/lib/functions";
+import { floatArrayToWav } from "@/lib/utils";
 import {
   DEFAULT_QUICK_ACTIONS,
   DEFAULT_SYSTEM_PROMPT,
@@ -18,7 +20,7 @@ import {
   generateConversationId,
   generateMessageId,
 } from "@/lib";
-import { Message } from "@/types/completion";
+import { Message, MessageSource } from "@/types/completion";
 import {
   PreCallContext,
   SalesHudState,
@@ -29,6 +31,8 @@ import {
   extractHudFromStream,
   mergeHudState,
   createInitialHudState,
+  formatSpeakerTurn,
+  formatTranscriptForSummary,
 } from "@/lib/sales-hud";
 
 // VAD Configuration interface matching Rust
@@ -61,6 +65,7 @@ const DEFAULT_VAD_CONFIG: VadConfig = {
 interface ChatMessage {
   id: string;
   role: "user" | "assistant" | "system";
+  source?: MessageSource;
   content: string;
   timestamp: number;
 }
@@ -127,6 +132,11 @@ export function useSystemAudio() {
     preCallContextRef.current = preCallContext;
   }, [preCallContext]);
 
+  const capturingRef = useRef<boolean>(capturing);
+  useEffect(() => {
+    capturingRef.current = capturing;
+  }, [capturing]);
+
   const {
     selectedSttProvider,
     allSttProviders,
@@ -135,6 +145,88 @@ export function useSystemAudio() {
     systemPrompt,
     selectedAudioDevices,
   } = useApp();
+
+  const selectedSttProviderRef = useRef(selectedSttProvider);
+  useEffect(() => {
+    selectedSttProviderRef.current = selectedSttProvider;
+  }, [selectedSttProvider]);
+
+  const allSttProvidersRef = useRef(allSttProviders);
+  useEffect(() => {
+    allSttProvidersRef.current = allSttProviders;
+  }, [allSttProviders]);
+
+  const micAudioConstraints: MediaTrackConstraints =
+    selectedAudioDevices.input.id && selectedAudioDevices.input.id !== "default"
+      ? { deviceId: { exact: selectedAudioDevices.input.id } }
+      : {};
+
+  const micVad = useMicVAD({
+    userSpeakingThreshold: 0.6,
+    startOnLoad: false,
+    additionalAudioConstraints: micAudioConstraints,
+    onSpeechEnd: async (audio) => {
+      if (!capturingRef.current) return;
+
+      try {
+        const audioBlob = floatArrayToWav(audio, 16000, "wav");
+        const usePluelyAPI = await shouldUsePluelyAPI();
+        const sttProvider = selectedSttProviderRef.current;
+        const sttList = allSttProvidersRef.current;
+
+        if (!sttProvider.provider && !usePluelyAPI) {
+          return;
+        }
+
+        const providerConfig = sttList.find(
+          (p) => p.id === sttProvider.provider
+        );
+        if (!providerConfig && !usePluelyAPI) {
+          return;
+        }
+
+        const transcription = await fetchSTT({
+          provider: usePluelyAPI ? undefined : providerConfig,
+          selectedProvider: sttProvider,
+          audio: audioBlob,
+        });
+
+        if (transcription && transcription.trim() && capturingRef.current) {
+          const attributed = formatSpeakerTurn("user", transcription);
+          const timestamp = Date.now();
+          setConversation((prev) => ({
+            ...prev,
+            messages: [
+              {
+                id: generateMessageId("user", timestamp),
+                role: "user" as const,
+                source: "user" as const,
+                content: attributed,
+                timestamp,
+              },
+              ...prev.messages,
+            ],
+            updatedAt: timestamp,
+            title: prev.title || generateConversationTitle(attributed),
+          }));
+        }
+      } catch (micErr) {
+        console.warn("Dual-stream mic transcription failed:", micErr);
+      }
+    },
+  });
+
+  useEffect(() => {
+    try {
+      if (capturing) {
+        micVad.start();
+      } else if (micVad.listening) {
+        micVad.pause();
+      }
+    } catch (err) {
+      console.warn("Failed to toggle dual-stream mic VAD:", err);
+    }
+  }, [capturing, micVad]);
   const abortControllerRef = useRef<AbortController | null>(null);
   const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const isSavingRef = useRef<boolean>(false);
@@ -302,7 +394,11 @@ export function useSystemAudio() {
               ]);
 
               if (transcription.trim()) {
-                setLastTranscription(transcription);
+                const attributedClientText = formatSpeakerTurn(
+                  "client",
+                  transcription
+                );
+                setLastTranscription(attributedClientText);
                 setError("");
 
                 const basePrompt = useSystemPrompt
@@ -318,9 +414,10 @@ export function useSystemAudio() {
                 });
 
                 await processWithAI(
-                  transcription,
+                  attributedClientText,
                   effectiveSystemPrompt,
-                  previousMessages
+                  previousMessages,
+                  { source: "client" }
                 );
               } else {
                 setError("Received empty transcription");
@@ -520,7 +617,7 @@ export function useSystemAudio() {
       transcription: string,
       prompt: string,
       previousMessages: Message[],
-      options?: { parseHud?: boolean }
+      options?: { parseHud?: boolean; source?: MessageSource }
     ) => {
       if (abortControllerRef.current) {
         abortControllerRef.current.abort();
@@ -592,12 +689,14 @@ export function useSystemAudio() {
               {
                 id: generateMessageId("user", timestamp),
                 role: "user" as const,
+                source: options?.source ?? "client",
                 content: transcription,
                 timestamp,
               },
               {
                 id: generateMessageId("assistant", timestamp + 1),
                 role: "assistant" as const,
+                source: "assistant" as const,
                 content: responseToStore,
                 timestamp: timestamp + 1,
               },
@@ -624,9 +723,7 @@ export function useSystemAudio() {
     }
 
     const chronological = [...conversation.messages].reverse();
-    const transcriptText = chronological
-      .map((m) => `${m.role === "user" ? "Client/Audio" : "Co-Pilot"}: ${m.content}`)
-      .join("\n\n");
+    const transcriptText = formatTranscriptForSummary(chronological);
 
     const preCall = preCallContextRef.current;
     const preCallDetails = [

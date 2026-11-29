@@ -35,6 +35,8 @@ interface DownloadProgress {
   percentage: number;
 }
 
+const UPDATER_ENABLED = false;
+
 export const Updater = () => {
   const [updateState, setUpdateState] = useState<UpdateState>("uptodate");
   const [update, setUpdate] = useState<Update | null>(null);
@@ -49,6 +51,11 @@ export const Updater = () => {
   const { resizeWindow } = useWindowResize();
 
   const checkForUpdates = async () => {
+    if (!UPDATER_ENABLED) {
+      setUpdateState("uptodate");
+      return;
+    }
+
     try {
       setUpdateState("checking");
 
@@ -108,7 +115,12 @@ export const Updater = () => {
 
       // Auto-relaunch after a short delay to show success state
       setTimeout(async () => {
-        await relaunch();
+        if (!UPDATER_ENABLED) return;
+        try {
+          await relaunch();
+        } catch (err) {
+          console.error("Failed to relaunch after update:", err);
+        }
       }, 2000);
     } catch (err) {
       console.error("Failed to download/install update:", err);
@@ -120,7 +132,9 @@ export const Updater = () => {
 
   // Check for updates on component mount
   useEffect(() => {
-    checkForUpdates();
+    if (UPDATER_ENABLED) {
+      checkForUpdates();
+    }
   }, []);
 
   // Handle window resizing when popover opens/closes

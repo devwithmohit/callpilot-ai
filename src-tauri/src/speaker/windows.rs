@@ -122,7 +122,7 @@ impl SpeakerInput {
     }
 
     // Starts the audio stream
-    pub fn stream(self) -> SpeakerStream {
+    pub fn stream(self) -> Result<SpeakerStream> {
         let sample_queue = Arc::new(Mutex::new(VecDeque::new()));
         let waker_state = Arc::new(Mutex::new(WakerState {
             waker: None,
@@ -147,20 +147,35 @@ impl SpeakerInput {
             Ok(Ok(rate)) => rate,
             Ok(Err(e)) => {
                 error!("Pluely Audio initialization failed: {}", e);
-                44100
+                if let Ok(mut state) = waker_state.lock() {
+                    state.shutdown = true;
+                    if let Some(waker) = state.waker.take() {
+                        waker.wake();
+                    }
+                }
+                return Err(anyhow::anyhow!(
+                    "Pluely Audio initialization failed: {}",
+                    e
+                ));
             }
             Err(_) => {
                 error!("Pluely Audio initialization timeout");
-                44100
+                if let Ok(mut state) = waker_state.lock() {
+                    state.shutdown = true;
+                    if let Some(waker) = state.waker.take() {
+                        waker.wake();
+                    }
+                }
+                return Err(anyhow::anyhow!("Pluely Audio initialization timeout"));
             }
         };
 
-        SpeakerStream {
+        Ok(SpeakerStream {
             sample_queue,
             waker_state,
             capture_thread: Some(capture_thread),
             actual_sample_rate,
-        }
+        })
     }
 }
 
@@ -188,18 +203,30 @@ impl SpeakerStream {
         init_tx: mpsc::Sender<Result<u32>>,
         device_id: Option<String>,
     ) -> Result<()> {
+        struct ShutdownGuard(Arc<Mutex<WakerState>>);
+        impl Drop for ShutdownGuard {
+            fn drop(&mut self) {
+                if let Ok(mut state) = self.0.lock() {
+                    state.shutdown = true;
+                    if let Some(waker) = state.waker.take() {
+                        drop(state);
+                        waker.wake();
+                    }
+                }
+            }
+        }
+        let _shutdown_guard = ShutdownGuard(waker_state.clone());
+
         let init_result = (|| -> Result<_> {
             let device = match device_id {
                 Some(ref id) => match find_device_by_id(&Direction::Render, id) {
                     Some(d) => {
-                        let name = d
+                        let _name = d
                             .get_friendlyname()
                             .unwrap_or_else(|_| "Unknown".to_string());
                         d
                     }
-                    None => {
-                        get_default_device(&Direction::Render).expect("No default render device")
-                    }
+                    None => get_default_device(&Direction::Render)?,
                 },
                 None => get_default_device(&Direction::Render)?,
             };
@@ -236,6 +263,7 @@ impl SpeakerStream {
         match init_result {
             Ok((h_event, render_client, sample_rate)) => {
                 let _ = init_tx.send(Ok(sample_rate));
+                let mut consecutive_read_errors: u32 = 0;
 
                 loop {
                     {
@@ -252,9 +280,15 @@ impl SpeakerStream {
 
                     let mut temp_queue = VecDeque::new();
                     if let Err(e) = render_client.read_from_device_to_deque(&mut temp_queue) {
+                        consecutive_read_errors += 1;
                         error!("Pluely Failed to read audio data: {}", e);
+                        if consecutive_read_errors >= 5 {
+                            error!("Audio device disconnected or unreadable, stopping capture");
+                            break;
+                        }
                         continue;
                     }
+                    consecutive_read_errors = 0;
 
                     if temp_queue.is_empty() {
                         continue;

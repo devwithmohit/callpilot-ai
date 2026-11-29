@@ -57,3 +57,40 @@ export const POST_CALL_SUMMARY_PROMPT = `You are a B2B sales strategist. Based o
 2. **Confirmed Pain Points**: Exact client problems and business impact mentioned.
 3. **Deal Qualification (BANT)**: Status of Problem, Budget, Decision Maker, and Timeline (Confirmed / Missing / Risk).
 4. **Follow-Up Email Draft**: A crisp, personalized, ready-to-send email recapping the call and proposing the next concrete step.`;
+
+export type SpeakerSource = "client" | "user" | "assistant";
+
+export function formatSpeakerTurn(
+  source: "client" | "user",
+  text: string
+): string {
+  const cleaned = text.trim();
+  const prefix = source === "client" ? "[Client]:" : "[You]:";
+  if (cleaned.startsWith("[Client]:") || cleaned.startsWith("[You]:")) {
+    return cleaned;
+  }
+  return `${prefix} ${cleaned}`;
+}
+
+export interface TranscriptMessageLike {
+  role: "user" | "assistant" | "system";
+  source?: SpeakerSource;
+  content: string;
+}
+
+export function formatTranscriptForSummary(
+  messages: TranscriptMessageLike[]
+): string {
+  return messages
+    .map((m) => {
+      if (m.role === "assistant" || m.source === "assistant") {
+        return `Co-Pilot: ${m.content}`;
+      }
+      const trimmed = m.content.trim();
+      if (trimmed.startsWith("[Client]:") || trimmed.startsWith("[You]:")) {
+        return trimmed;
+      }
+      return formatSpeakerTurn(m.source === "user" ? "user" : "client", trimmed);
+    })
+    .join("\n\n");
+}

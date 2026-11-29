@@ -5,7 +5,11 @@ import {
   mergeHudState,
   createInitialHudState,
 } from "./parser.ts";
-import { buildSalesCoPilotPrompt } from "./prompt.ts";
+import {
+  buildSalesCoPilotPrompt,
+  formatSpeakerTurn,
+  formatTranscriptForSummary,
+} from "./prompt.ts";
 import { DEFAULT_PRE_CALL_CONTEXT } from "./types.ts";
 
 test("extractHudFromStream buffers partial <hud> chunks without leaking JSON", () => {
@@ -120,4 +124,53 @@ test("buildSalesCoPilotPrompt injects context only when enabled", () => {
   assert.match(enabledPrompt, /\$5k-\$15k/);
   assert.match(enabledPrompt, /Acme Corp \(VP Ops\)/);
   assert.match(enabledPrompt, /<hud>\{/);
+});
+
+test("formatSpeakerTurn and formatTranscriptForSummary attribute [Client] and [You] turns", () => {
+  assert.equal(
+    formatSpeakerTurn("client", "  We spend 12 hours a week on manual CSVs. "),
+    "[Client]: We spend 12 hours a week on manual CSVs."
+  );
+  assert.equal(
+    formatSpeakerTurn("user", "How many people touch that workflow today?"),
+    "[You]: How many people touch that workflow today?"
+  );
+  // Idempotent if already prefixed
+  assert.equal(
+    formatSpeakerTurn("client", "[Client]: Already prefixed"),
+    "[Client]: Already prefixed"
+  );
+
+  const summaryInput = formatTranscriptForSummary([
+    {
+      role: "user",
+      source: "user",
+      content: "[You]: What is blocking Q3 onboarding?",
+    },
+    {
+      role: "user",
+      source: "client",
+      content: "[Client]: Manual data entry takes 12 hours/week.",
+    },
+    {
+      role: "assistant",
+      source: "assistant",
+      content: "- Probe: Cost of those 12 hours?",
+    },
+    {
+      role: "user",
+      source: "user",
+      content: "Legacy message without prefix",
+    },
+  ]);
+
+  assert.equal(
+    summaryInput,
+    [
+      "[You]: What is blocking Q3 onboarding?",
+      "[Client]: Manual data entry takes 12 hours/week.",
+      "Co-Pilot: - Probe: Cost of those 12 hours?",
+      "[You]: Legacy message without prefix",
+    ].join("\n\n")
+  );
 });

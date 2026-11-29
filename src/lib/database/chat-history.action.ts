@@ -1,5 +1,5 @@
 import { getDatabase } from "./config";
-import { ChatConversation } from "@/types";
+import { ChatConversation, MessageSource } from "@/types";
 import { safeLocalStorage } from "@/lib";
 
 // Legacy localStorage key for migration purposes
@@ -22,6 +22,7 @@ interface DbMessage {
   id: string;
   conversation_id: string;
   role: "user" | "assistant" | "system";
+  source?: MessageSource | null;
   content: string;
   timestamp: number;
   attached_files: string | null; // JSON string
@@ -121,7 +122,7 @@ export async function createConversation(
         : null;
 
       await db.execute(
-        "INSERT INTO messages (id, conversation_id, role, content, timestamp, attached_files) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO messages (id, conversation_id, role, content, timestamp, attached_files, source) VALUES (?, ?, ?, ?, ?, ?, ?)",
         [
           message.id,
           conversation.id,
@@ -129,6 +130,7 @@ export async function createConversation(
           message.content,
           message.timestamp,
           attachedFilesJson,
+          message.source ?? (message.role === "assistant" ? "assistant" : "client"),
         ]
       );
     }
@@ -187,6 +189,7 @@ export async function getAllConversations(): Promise<ChatConversation[]> {
         messagesByConversation.get(conv.id)?.map((msg) => ({
           id: msg.id,
           role: msg.role,
+          source: msg.source ?? undefined,
           content: msg.content,
           timestamp: msg.timestamp,
           attachedFiles: safeJsonParse(msg.attached_files, undefined),
@@ -238,6 +241,7 @@ export async function getConversationById(
       messages: messages.map((msg) => ({
         id: msg.id,
         role: msg.role,
+        source: msg.source ?? undefined,
         content: msg.content,
         timestamp: msg.timestamp,
         attachedFiles: safeJsonParse(msg.attached_files, undefined),
@@ -296,7 +300,7 @@ export async function updateConversation(
           : null;
 
         await db.execute(
-          "INSERT INTO messages (id, conversation_id, role, content, timestamp, attached_files) VALUES (?, ?, ?, ?, ?, ?)",
+          "INSERT INTO messages (id, conversation_id, role, content, timestamp, attached_files, source) VALUES (?, ?, ?, ?, ?, ?, ?)",
           [
             message.id,
             conversation.id,
@@ -304,6 +308,7 @@ export async function updateConversation(
             message.content,
             message.timestamp,
             attachedFilesJson,
+            message.source ?? (message.role === "assistant" ? "assistant" : "client"),
           ]
         );
       }
@@ -316,7 +321,7 @@ export async function updateConversation(
       for (const msg of existingMessages) {
         await db
           .execute(
-            "INSERT INTO messages (id, conversation_id, role, content, timestamp, attached_files) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO messages (id, conversation_id, role, content, timestamp, attached_files, source) VALUES (?, ?, ?, ?, ?, ?, ?)",
             [
               msg.id,
               msg.conversation_id,
@@ -324,6 +329,7 @@ export async function updateConversation(
               msg.content,
               msg.timestamp,
               msg.attached_files,
+              msg.source ?? (msg.role === "assistant" ? "assistant" : "client"),
             ]
           )
           .catch(() => {});
@@ -515,7 +521,7 @@ export async function migrateLocalStorageToSQLite(): Promise<{
               : null;
 
             await db.execute(
-              "INSERT INTO messages (id, conversation_id, role, content, timestamp, attached_files) VALUES (?, ?, ?, ?, ?, ?)",
+              "INSERT INTO messages (id, conversation_id, role, content, timestamp, attached_files, source) VALUES (?, ?, ?, ?, ?, ?, ?)",
               [
                 message.id,
                 conversation.id,
@@ -523,6 +529,7 @@ export async function migrateLocalStorageToSQLite(): Promise<{
                 message.content,
                 message.timestamp || Date.now(),
                 attachedFilesJson,
+                message.source ?? (message.role === "assistant" ? "assistant" : "client"),
               ]
             );
           }
