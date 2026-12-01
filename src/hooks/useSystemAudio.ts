@@ -162,7 +162,10 @@ export function useSystemAudio() {
   const pendingClientChunksRef = useRef<string[]>([]);
   const clientMergeTimerRef = useRef<NodeJS.Timeout | null>(null);
   const activeRequestIdRef = useRef<number>(0);
+  const captureGenerationRef = useRef<number>(0);
+  const sttAbortControllersRef = useRef<Set<AbortController>>(new Set());
   const pendingSaveRef = useRef<ChatConversation | null>(null);
+  const saveDrainPromiseRef = useRef<Promise<void> | null>(null);
   const conversationRef = useRef<ChatConversation>(conversation);
   useEffect(() => {
     conversationRef.current = conversation;
@@ -213,10 +216,15 @@ export function useSystemAudio() {
     additionalAudioConstraints: micAudioConstraints,
     onSpeechEnd: async (audio) => {
       if (!capturingRef.current) return;
+      const myGen = captureGenerationRef.current;
+      const micAbort = new AbortController();
+      sttAbortControllersRef.current.add(micAbort);
 
       try {
         const audioBlob = floatArrayToWav(audio, 16000, "wav");
         const usePluelyAPI = await shouldUsePluelyAPI();
+        if (!capturingRef.current || captureGenerationRef.current !== myGen) return;
+
         const sttProvider = selectedSttProviderRef.current;
         const sttList = allSttProvidersRef.current;
 
@@ -235,9 +243,15 @@ export function useSystemAudio() {
           provider: usePluelyAPI ? undefined : providerConfig,
           selectedProvider: sttProvider,
           audio: audioBlob,
+          signal: micAbort.signal,
         });
 
-        if (transcription && transcription.trim().length >= 3 && capturingRef.current) {
+        if (
+          transcription &&
+          transcription.trim().length >= 3 &&
+          capturingRef.current &&
+          captureGenerationRef.current === myGen
+        ) {
           const cleanedMic = transcription.trim();
           const now = Date.now();
           recentClientTurnsRef.current = recentClientTurnsRef.current.filter(
@@ -272,7 +286,11 @@ export function useSystemAudio() {
           }));
         }
       } catch (micErr) {
-        console.warn("Dual-stream mic transcription failed:", micErr);
+        if (!micAbort.signal.aborted) {
+          console.warn("Dual-stream mic transcription failed:", micErr);
+        }
+      } finally {
+        sttAbortControllersRef.current.delete(micAbort);
       }
     },
   });
@@ -453,7 +471,9 @@ export function useSystemAudio() {
             setIsProcessing(true);
 
             // Add timeout wrapper + AbortController for STT request (30 seconds)
+            const myGen = captureGenerationRef.current;
             const sttAbortController = new AbortController();
+            sttAbortControllersRef.current.add(sttAbortController);
             let sttTimeoutId: NodeJS.Timeout | undefined;
 
             const sttPromise = fetchSTT({
@@ -475,6 +495,13 @@ export function useSystemAudio() {
                 sttPromise,
                 timeoutPromise,
               ]);
+
+              if (
+                sttAbortController.signal.aborted ||
+                captureGenerationRef.current !== myGen
+              ) {
+                return;
+              }
 
               const cleanedClient = transcription.trim();
               if (cleanedClient.length >= 10) {
@@ -538,10 +565,13 @@ export function useSystemAudio() {
                 setError("");
               }
             } catch (sttError: any) {
-              console.error("STT Error:", sttError);
-              setError(sttError.message || "Failed to transcribe audio");
-              setIsPopoverOpen(true);
+              if (!sttAbortController.signal.aborted) {
+                console.error("STT Error:", sttError);
+                setError(sttError.message || "Failed to transcribe audio");
+                setIsPopoverOpen(true);
+              }
             } finally {
+              sttAbortControllersRef.current.delete(sttAbortController);
               if (sttTimeoutId) {
                 clearTimeout(sttTimeoutId);
               }
@@ -810,7 +840,8 @@ export function useSystemAudio() {
         if (activeRequestIdRef.current !== requestId) return;
 
         const responseToStore = shouldParseHud
-          ? latestCleanResponse || fullResponse
+          ? latestCleanResponse ||
+            extractHudFromStream(fullResponse).cleanMarkdown
           : fullResponse;
 
         if (responseToStore) {
@@ -914,6 +945,7 @@ export function useSystemAudio() {
       const isContinuous = !vadConfig.enabled;
 
       // Set up conversation and reset Sales HUD for the new session
+      captureGenerationRef.current += 1;
       const conversationId = generateConversationId("sysaudio");
       setConversation({
         id: conversationId,
@@ -958,6 +990,13 @@ export function useSystemAudio() {
 
   const stopCapture = useCallback(async () => {
     try {
+      // Advance generation and abort in-flight STT requests so late transcriptions never enqueue after stop
+      captureGenerationRef.current += 1;
+      for (const ctrl of sttAbortControllersRef.current) {
+        ctrl.abort();
+      }
+      sttAbortControllersRef.current.clear();
+
       // Stop the audio capture (Rust flushes remaining VAD buffer first)
       await invoke<string>("stop_system_audio_capture");
 
@@ -1091,34 +1130,41 @@ export function useSystemAudio() {
     };
   }, []);
 
-  const runSerializedSave = useCallback(async (convToSave: ChatConversation) => {
+  const runSerializedSave = useCallback((convToSave: ChatConversation): Promise<void> => {
     if (
       !convToSave.id ||
       convToSave.updatedAt === 0 ||
       convToSave.messages.length === 0
     ) {
-      return;
+      return saveDrainPromiseRef.current ?? Promise.resolve();
     }
 
-    if (isSavingRef.current) {
-      pendingSaveRef.current = convToSave;
-      return;
+    pendingSaveRef.current = convToSave;
+
+    if (saveDrainPromiseRef.current) {
+      return saveDrainPromiseRef.current;
     }
 
-    let next: ChatConversation | null = convToSave;
-    isSavingRef.current = true;
-    try {
-      while (next) {
-        const current = next;
-        pendingSaveRef.current = null;
-        await saveConversation(current);
-        next = pendingSaveRef.current;
+    const drainPromise = (async () => {
+      isSavingRef.current = true;
+      try {
+        while (pendingSaveRef.current) {
+          const current = pendingSaveRef.current;
+          pendingSaveRef.current = null;
+          try {
+            await saveConversation(current);
+          } catch (error) {
+            console.error("Failed to save system audio conversation:", error);
+          }
+        }
+      } finally {
+        isSavingRef.current = false;
+        saveDrainPromiseRef.current = null;
       }
-    } catch (error) {
-      console.error("Failed to save system audio conversation:", error);
-    } finally {
-      isSavingRef.current = false;
-    }
+    })();
+
+    saveDrainPromiseRef.current = drainPromise;
+    return drainPromise;
   }, []);
 
   // Debounced save to prevent race conditions and improve performance

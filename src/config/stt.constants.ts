@@ -41,7 +41,9 @@ export const SPEECH_TO_TEXT_PROVIDERS = [
       -d '{
         "config": {
           "encoding": "LINEAR16", 
-          "sampleRateHertz": 16000
+          "sampleRateHertz": 16000,
+          "languageCode": "en-US",
+          "alternativeLanguageCodes": ["hi-IN"]
         },
         "audio": {
           "content": "{{AUDIO}}"

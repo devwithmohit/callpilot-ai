@@ -12,7 +12,7 @@ import {
 } from "@/lib";
 
 export function useCustomSttProviders() {
-  const { loadData } = useApp();
+  const { loadData, selectedSttProvider, onSetSelectedSttProvider } = useApp();
   const [showForm, setShowForm] = useState(false);
   const [editingProvider, setEditingProvider] = useState<string | null>(null);
   const [formData, setFormData] = useState<TYPE_PROVIDER>({
@@ -73,6 +73,9 @@ export function useCustomSttProviders() {
           }
         } catch {
           // Ignore malformed selection JSON
+        }
+        if (selectedSttProvider.provider === deleteConfirm) {
+          onSetSelectedSttProvider({ provider: "", variables: {} });
         }
         setDeleteConfirm(null);
         loadData(); // Refresh data

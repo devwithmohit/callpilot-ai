@@ -11,6 +11,7 @@ import {
   formatTranscriptForSummary,
   getPostCallSummaryPrompt,
   isAcousticEcho,
+  isSpeakerEcho,
 } from "./prompt.ts";
 import { DEFAULT_PRE_CALL_CONTEXT } from "./types.ts";
 
@@ -189,6 +190,12 @@ test("isAcousticEcho checks multi-turn 8s window and allows short acknowledgment
 
   // Short natural acknowledgment should not be suppressed
   assert.equal(isAcousticEcho("Got it, makes sense", recentTurns, now), false);
+
+  // Stopword-heavy or reordered genuine user response should not be suppressed
+  assert.equal(
+    isSpeakerEcho("Yes, we can automate that for you", recentTurns, now),
+    false
+  );
 
   // Outside 8s window
   assert.equal(

@@ -67,22 +67,32 @@ pub async fn start_system_audio_capture(
 ) -> Result<(), String> {
     let state = app.state::<crate::AudioState>();
 
-    // Check if already capturing (atomic check)
-    {
+    // Validate VAD config before reserving capture state
+    if let Some(ref config) = vad_config {
+        validate_vad_config(config)?;
+    }
+
+    // Reserve capture state atomically with a monotonic generation ID BEFORE initializing WASAPI
+    let my_generation = {
         let guard = state
             .stream_task
             .lock()
             .map_err(|e| format!("Failed to acquire lock: {}", e))?;
+        let mut cap_guard = state
+            .is_capturing
+            .lock()
+            .map_err(|e| format!("Failed to acquire capturing lock: {}", e))?;
 
-        if guard.is_some() {
+        if guard.is_some() || *cap_guard {
             warn!("Capture already running");
             return Err("Capture already running".to_string());
         }
-    }
 
-    // Validate and update VAD config if provided
+        *cap_guard = true;
+        state.capture_generation.fetch_add(1, Ordering::SeqCst) + 1
+    };
+
     if let Some(config) = vad_config {
-        validate_vad_config(&config)?;
         let mut vad_cfg = state
             .vad_config
             .lock()
@@ -90,19 +100,39 @@ pub async fn start_system_audio_capture(
         *vad_cfg = config;
     }
 
-    let input = SpeakerInput::new_with_device(device_id).map_err(|e| {
-        error!("Failed to create speaker input: {}", e);
-        format!("Failed to access system audio: {}", e)
-    })?;
+    let rollback_reservation = || {
+        if state.capture_generation.load(Ordering::SeqCst) == my_generation {
+            if let Ok(mut cap_guard) = state.is_capturing.lock() {
+                *cap_guard = false;
+            }
+            if let Ok(mut stop_guard) = state.stop_flag.lock() {
+                *stop_guard = None;
+            }
+        }
+    };
 
-    let stream = input.stream().map_err(|e| {
-        error!("Failed to start speaker stream: {}", e);
-        format!("Failed to access system audio: {}", e)
-    })?;
+    let input = match SpeakerInput::new_with_device(device_id) {
+        Ok(inp) => inp,
+        Err(e) => {
+            rollback_reservation();
+            error!("Failed to create speaker input: {}", e);
+            return Err(format!("Failed to access system audio: {}", e));
+        }
+    };
+
+    let stream = match input.stream() {
+        Ok(s) => s,
+        Err(e) => {
+            rollback_reservation();
+            error!("Failed to start speaker stream: {}", e);
+            return Err(format!("Failed to access system audio: {}", e));
+        }
+    };
     let sr = stream.sample_rate();
 
     // Validate sample rate
     if !(8000..=96000).contains(&sr) {
+        rollback_reservation();
         error!("Invalid sample rate: {}", sr);
         return Err(format!(
             "Invalid sample rate: {}. Expected 8000-96000 Hz",
@@ -114,14 +144,24 @@ pub async fn start_system_audio_capture(
     let vad_config = state
         .vad_config
         .lock()
-        .map_err(|e| format!("Failed to read VAD config: {}", e))?
+        .map_err(|e| {
+            rollback_reservation();
+            format!("Failed to read VAD config: {}", e)
+        })?
         .clone();
 
-    // Mark as capturing BEFORE spawning task
-    *state
-        .is_capturing
-        .lock()
-        .map_err(|e| format!("Failed to set capturing state: {}", e))? = true;
+    // Create and register cancellation flag BEFORE spawning task
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    {
+        let mut stop_guard = state
+            .stop_flag
+            .lock()
+            .map_err(|e| {
+                rollback_reservation();
+                format!("Failed to store stop flag: {}", e)
+            })?;
+        *stop_guard = Some(cancel_flag.clone());
+    }
 
     // Emit capture started event
     let _ = app_clone.emit("capture-started", sr);
@@ -129,25 +169,44 @@ pub async fn start_system_audio_capture(
     let state_clone = app.state::<crate::AudioState>();
     let task = tokio::spawn(async move {
         let unexpected_exit = if vad_config.enabled {
-            run_vad_capture(app_clone.clone(), stream, sr, vad_config).await
+            run_vad_capture(
+                app_clone.clone(),
+                stream,
+                sr,
+                vad_config,
+                cancel_flag.clone(),
+            )
+            .await
         } else {
-            run_continuous_capture(app_clone.clone(), stream, sr, vad_config).await;
+            run_continuous_capture(
+                app_clone.clone(),
+                stream,
+                sr,
+                vad_config,
+                cancel_flag.clone(),
+            )
+            .await;
             false
         };
 
         let state = app_clone.state::<crate::AudioState>();
-        if let Ok(mut guard) = state.stream_task.lock() {
-            *guard = None;
-        }
-        if let Ok(mut cap) = state.is_capturing.lock() {
-            *cap = false;
-        }
-        if unexpected_exit {
-            let _ = app_clone.emit(
-                "system-audio-error",
-                "Audio device disconnected or stream ended unexpectedly",
-            );
-            let _ = app_clone.emit("system-audio-stopped", ());
+        if state.capture_generation.load(Ordering::SeqCst) == my_generation {
+            if let Ok(mut guard) = state.stream_task.lock() {
+                *guard = None;
+            }
+            if let Ok(mut cap) = state.is_capturing.lock() {
+                *cap = false;
+            }
+            if let Ok(mut stop_guard) = state.stop_flag.lock() {
+                *stop_guard = None;
+            }
+            if unexpected_exit {
+                let _ = app_clone.emit(
+                    "system-audio-error",
+                    "Audio device disconnected or stream ended unexpectedly",
+                );
+                let _ = app_clone.emit("system-audio-stopped", ());
+            }
         }
     });
 
@@ -166,6 +225,7 @@ async fn run_vad_capture(
     stream: impl StreamExt<Item = f32> + Unpin,
     sr: u32,
     config: VadConfig,
+    stop_flag: Arc<AtomicBool>,
 ) -> bool {
     let mut stream = stream;
     let mut buffer: VecDeque<f32> = VecDeque::new();
@@ -178,7 +238,6 @@ async fn run_vad_capture(
     let max_samples = sr as usize * config.max_recording_duration_secs.min(12).max(1) as usize; // 12s safety cap per live utterance
     let overlap_samples = (sr as usize * 8) / 10; // ~0.8s overlap carryover across 12s boundary
 
-    let stop_flag = Arc::new(AtomicBool::new(false));
     let stop_flag_for_listener = stop_flag.clone();
     let stop_listener = app.listen("stop-vad-capture", move |_| {
         stop_flag_for_listener.store(true, Ordering::Release);
@@ -315,6 +374,21 @@ async fn run_vad_capture(
 
     app.unlisten(stop_listener);
 
+    // Process any remaining sub-hop audio samples in `buffer` alongside `speech_buffer`
+    if !buffer.is_empty() {
+        let remaining: Vec<f32> = buffer.drain(..).collect();
+        let gated = apply_noise_gate(&remaining, config.noise_gate_threshold);
+        let (rms, peak) = calculate_audio_metrics(&gated);
+        if in_speech || rms > config.sensitivity_rms || peak > config.peak_threshold {
+            if !in_speech {
+                speech_buffer.extend(pre_speech.drain(..));
+                in_speech = true;
+            }
+            speech_buffer.extend_from_slice(&gated);
+            speech_chunks += 1;
+        }
+    }
+
     // Flush any remaining speech buffer on stop
     if in_speech && speech_chunks >= config.min_speech_chunks && !speech_buffer.is_empty() {
         let normalized_buffer = normalize_audio_level(&speech_buffer, 0.1);
@@ -332,6 +406,7 @@ async fn run_continuous_capture(
     stream: impl StreamExt<Item = f32> + Unpin,
     sr: u32,
     config: VadConfig,
+    stop_flag: Arc<AtomicBool>,
 ) {
     let mut stream = stream;
     let max_samples = (sr as u64 * config.max_recording_duration_secs) as usize;
@@ -341,8 +416,7 @@ async fn run_continuous_capture(
     let start_time = Instant::now();
     let max_duration = Duration::from_secs(config.max_recording_duration_secs);
 
-    // Atomic flag for manual stop
-    let stop_flag = Arc::new(AtomicBool::new(false));
+    // Listen for manual stop event alongside shared cancellation flag
     let stop_flag_for_listener = stop_flag.clone();
 
     // Listen for manual stop event
@@ -532,8 +606,16 @@ fn samples_to_wav_b64(sample_rate: u32, mono_f32: &[f32]) -> Result<String, Stri
 pub async fn stop_system_audio_capture(app: AppHandle) -> Result<(), String> {
     let state = app.state::<crate::AudioState>();
 
-    // Signal VAD loop to flush any remaining speech buffer cleanly
+    // Trigger direct cancellation flag for both VAD and continuous modes
+    if let Ok(guard) = state.stop_flag.lock() {
+        if let Some(flag) = guard.as_ref() {
+            flag.store(true, Ordering::Release);
+        }
+    }
+
+    // Also emit mode stop events
     let _ = app.emit("stop-vad-capture", ());
+    let _ = app.emit("manual-stop-continuous", ());
 
     let task_opt = {
         let mut guard = state
@@ -544,7 +626,7 @@ pub async fn stop_system_audio_capture(app: AppHandle) -> Result<(), String> {
     };
 
     if let Some(mut task) = task_opt {
-        if tokio::time::timeout(tokio::time::Duration::from_millis(500), &mut task)
+        if tokio::time::timeout(tokio::time::Duration::from_millis(800), &mut task)
             .await
             .is_err()
         {
@@ -552,11 +634,14 @@ pub async fn stop_system_audio_capture(app: AppHandle) -> Result<(), String> {
         }
     }
 
-    // Mark as not capturing
+    // Mark as not capturing and clear stop flag
     *state
         .is_capturing
         .lock()
         .map_err(|e| format!("Failed to update capturing state: {}", e))? = false;
+    if let Ok(mut guard) = state.stop_flag.lock() {
+        *guard = None;
+    }
 
     // Additional cleanup delay (CRITICAL for mic indicator)
     tokio::time::sleep(tokio::time::Duration::from_millis(150)).await;

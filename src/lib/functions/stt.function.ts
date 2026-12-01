@@ -11,10 +11,20 @@ import curl2Json from "@bany/curl-to-json";
 import { shouldUsePluelyAPI } from "./pluely.api";
 
 // Pluely STT function
-async function fetchPluelySTT(audio: File | Blob): Promise<string> {
+async function fetchPluelySTT(
+  audio: File | Blob,
+  signal?: AbortSignal
+): Promise<string> {
+  if (signal?.aborted) {
+    throw new Error("Transcription aborted");
+  }
+
   try {
     // Convert audio to base64
     const audioBase64 = await blobToBase64(audio);
+    if (signal?.aborted) {
+      throw new Error("Transcription aborted");
+    }
 
     // Call Tauri command
     const response = await invoke<{
@@ -24,6 +34,10 @@ async function fetchPluelySTT(audio: File | Blob): Promise<string> {
     }>("transcribe_audio", {
       audioBase64,
     });
+
+    if (signal?.aborted) {
+      throw new Error("Transcription aborted");
+    }
 
     if (response.success && response.transcription) {
       return response.transcription;
@@ -58,10 +72,15 @@ export async function fetchSTT(params: STTParams): Promise<string> {
     // Check if we should use Pluely API instead
     const usePluelyAPI = await shouldUsePluelyAPI();
     if (usePluelyAPI) {
-      return await fetchPluelySTT(audio);
+      return await fetchPluelySTT(audio, signal);
     }
 
     if (!provider) throw new Error("Provider not provided");
+    if (provider.id === "speechmatics-stt") {
+      throw new Error(
+        "Speechmatics async job-based STT is not supported for live calls. Please select Groq Whisper, OpenAI Whisper, or Deepgram."
+      );
+    }
     if (!selectedProvider) throw new Error("Selected provider not provided");
     if (!audio) throw new Error("Audio file is required");
 
@@ -186,7 +205,9 @@ export async function fetchSTT(params: STTParams): Promise<string> {
       body = JSON.stringify(deepVariableReplacer(dataObj, allVariables));
     }
 
-    const fetchFunction = url?.includes("http") ? fetch : tauriFetch;
+    const isTauriEnv =
+      typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+    const fetchFunction = isTauriEnv ? tauriFetch : fetch;
 
     // Send request
     let response: Response;
@@ -221,7 +242,31 @@ export async function fetchSTT(params: STTParams): Promise<string> {
     try {
       data = JSON.parse(responseText);
     } catch {
-      return [...warnings, responseText.trim()].filter(Boolean).join("; ");
+      const trimmedPlain = responseText.trim();
+      const lowerPlain = trimmedPlain.toLowerCase();
+      if (
+        lowerPlain.startsWith("<!doctype") ||
+        lowerPlain.startsWith("<html") ||
+        lowerPlain.startsWith("<?xml")
+      ) {
+        throw new Error("STT endpoint returned HTML/XML instead of a transcript");
+      }
+      if (!trimmedPlain) {
+        throw new Error("No transcription found");
+      }
+      return [...warnings, trimmedPlain].filter(Boolean).join("; ");
+    }
+
+    if (
+      data &&
+      typeof data === "object" &&
+      (data.error || data.detail || (data.success === false && data.message))
+    ) {
+      const errDetail =
+        typeof data.error === "string"
+          ? data.error
+          : data.error?.message || data.detail || data.message || "STT error";
+      throw new Error(String(errDetail));
     }
 
     // Extract transcription

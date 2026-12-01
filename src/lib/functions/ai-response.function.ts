@@ -112,24 +112,54 @@ async function* fetchPluelyAIResponse(params: {
       imageBase64 = imagesBase64.length === 1 ? imagesBase64[0] : imagesBase64;
     }
 
-    // Set up streaming event listener
+    // Set up request-correlated streaming event listeners
+    const requestId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     let streamComplete = false;
+    let streamError: string | null = null;
     const streamChunks: string[] = [];
 
-    const unlisten = await listen("chat_stream_chunk", (event) => {
-      const chunk = event.payload as string;
-      streamChunks.push(chunk);
-    });
+    const unlisten = await listen<{ request_id?: string; chunk?: string } | string>(
+      "chat_stream_chunk",
+      (event) => {
+        if (typeof event.payload === "string") {
+          streamChunks.push(event.payload);
+        } else if (
+          event.payload?.request_id === requestId &&
+          typeof event.payload.chunk === "string"
+        ) {
+          streamChunks.push(event.payload.chunk);
+        }
+      }
+    );
 
-    const unlistenComplete = await listen("chat_stream_complete", () => {
-      streamComplete = true;
-    });
+    const unlistenComplete = await listen<{ request_id?: string } | string>(
+      "chat_stream_complete",
+      (event) => {
+        if (
+          typeof event.payload === "string" ||
+          event.payload?.request_id === requestId
+        ) {
+          streamComplete = true;
+        }
+      }
+    );
+
+    const unlistenError = await listen<{ request_id?: string; error?: string }>(
+      "chat_stream_error",
+      (event) => {
+        if (event.payload?.request_id === requestId) {
+          streamError = event.payload.error || "Stream error";
+          streamComplete = true;
+        }
+      }
+    );
 
     try {
       // Check if aborted before starting invoke
       if (signal?.aborted) {
-        unlisten();
-        unlistenComplete();
         return;
       }
 
@@ -140,6 +170,7 @@ async function* fetchPluelyAIResponse(params: {
         systemPrompt,
         imageBase64,
         history: historyString,
+        requestId,
       }).catch((err) => {
         invokeError = err;
         streamComplete = true;
@@ -150,8 +181,7 @@ async function* fetchPluelyAIResponse(params: {
       while (!streamComplete) {
         // Check if aborted during streaming
         if (signal?.aborted) {
-          unlisten();
-          unlistenComplete();
+          void invoke("cancel_chat_stream", { requestId }).catch(() => {});
           return;
         }
 
@@ -162,8 +192,7 @@ async function* fetchPluelyAIResponse(params: {
 
         // Check again after timeout
         if (signal?.aborted) {
-          unlisten();
-          unlistenComplete();
+          void invoke("cancel_chat_stream", { requestId }).catch(() => {});
           return;
         }
 
@@ -175,6 +204,9 @@ async function* fetchPluelyAIResponse(params: {
       }
 
       await invokePromise;
+      if (streamError) {
+        throw new Error(streamError);
+      }
       if (invokeError) {
         throw invokeError instanceof Error
           ? invokeError
@@ -183,8 +215,6 @@ async function* fetchPluelyAIResponse(params: {
 
       // Final abort check before yielding remaining chunks
       if (signal?.aborted) {
-        unlisten();
-        unlistenComplete();
         return;
       }
 
@@ -195,6 +225,7 @@ async function* fetchPluelyAIResponse(params: {
     } finally {
       unlisten();
       unlistenComplete();
+      unlistenError();
     }
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);

@@ -5,6 +5,7 @@ mod capture;
 mod db;
 mod shortcuts;
 mod window;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_posthog::{init as posthog_init, PostHogConfig, PostHogOptions};
@@ -22,6 +23,8 @@ pub struct AudioState {
     stream_task: Arc<Mutex<Option<JoinHandle<()>>>>,
     vad_config: Arc<Mutex<VadConfig>>,
     is_capturing: Arc<Mutex<bool>>,
+    capture_generation: Arc<AtomicU64>,
+    stop_flag: Arc<Mutex<Option<Arc<AtomicBool>>>>,
 }
 
 #[tauri::command]
@@ -40,6 +43,7 @@ pub fn run() {
                 .build(),
         )
         .manage(AudioState::default())
+        .manage(api::ActiveChatStreamState::default())
         .manage(CaptureState::default())
         .manage(shortcuts::WindowVisibility {
             is_hidden: Mutex::new(false),
@@ -99,6 +103,7 @@ pub fn run() {
             activate::secure_storage_remove,
             api::transcribe_audio,
             api::chat_stream_response,
+            api::cancel_chat_stream,
             api::fetch_models,
             api::fetch_prompts,
             api::create_system_prompt,

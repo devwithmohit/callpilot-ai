@@ -6,8 +6,28 @@ use serde::{Deserialize, Serialize};
 use std::env;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_machine_uid::MachineUidExt;
+use uuid::Uuid;
+
+#[derive(Default)]
+pub struct ActiveChatStreamState {
+    pub active_request_id: Mutex<Option<String>>,
+}
+
+#[tauri::command]
+pub fn cancel_chat_stream(app: AppHandle, request_id: String) -> Result<(), String> {
+    let state = app.state::<ActiveChatStreamState>();
+    let mut guard = state
+        .active_request_id
+        .lock()
+        .map_err(|e| format!("Failed to acquire stream lock: {}", e))?;
+    if guard.as_deref() == Some(request_id.as_str()) {
+        *guard = None;
+    }
+    Ok(())
+}
 
 fn get_app_endpoint() -> Result<String, String> {
     if let Ok(endpoint) = env::var("APP_ENDPOINT") {
@@ -484,7 +504,15 @@ pub async fn chat_stream_response(
     system_prompt: Option<String>,
     image_base64: Option<serde_json::Value>,
     history: Option<String>,
+    request_id: Option<String>,
 ) -> Result<String, String> {
+    let req_id = request_id.unwrap_or_else(|| Uuid::new_v4().to_string());
+    {
+        let stream_state = app.state::<ActiveChatStreamState>();
+        if let Ok(mut guard) = stream_state.active_request_id.lock() {
+            *guard = Some(req_id.clone());
+        };
+    }
     // Get stored credentials to get selected model
     let (_, _, selected_model) = get_stored_credentials(&app).await?;
     let (provider, model) = selected_model.as_ref().map_or((None, None), |m| {
@@ -642,72 +670,133 @@ pub async fn chat_stream_response(
         return Err(final_message);
     }
 
-    // Handle streaming response
+    // Handle streaming response with incremental UTF-8 buffering
     let mut stream = response.bytes_stream();
     let mut full_response = String::new();
-    let mut buffer = String::new();
+    let mut utf8_buf: Vec<u8> = Vec::new();
+    let mut line_buf = String::new();
     let mut usage: Option<serde_json::Value> = None;
     let mut stream_started = false;
+    let mut done_received = false;
 
-    while let Some(chunk) = stream.next().await {
-        match chunk {
-            Ok(bytes) => {
-                let chunk_str = String::from_utf8_lossy(&bytes);
-                buffer.push_str(&chunk_str);
-
-                // Process complete lines
-                let lines: Vec<&str> = buffer.split('\n').collect();
-                let incomplete_line = lines.last().unwrap_or(&"").to_string();
-
-                for line in &lines[..lines.len() - 1] {
-                    // Process all but the last (potentially incomplete) line
-                    let trimmed_line = line.trim();
-
-                    if trimmed_line.starts_with("data: ") {
-                        let json_str = trimmed_line.strip_prefix("data: ").unwrap_or("");
-
-                        if json_str == "[DONE]" {
-                            break;
+    let process_sse_line = |trimmed_line: &str,
+                            full_response: &mut String,
+                            usage: &mut Option<serde_json::Value>,
+                            stream_started: &mut bool|
+     -> bool {
+        if let Some(rest) = trimmed_line.strip_prefix("data:") {
+            let json_str = rest.trim();
+            if json_str == "[DONE]" {
+                return true;
+            }
+            if !json_str.is_empty() {
+                if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(json_str) {
+                    if usage.is_none() {
+                        if let Some(collected) = parsed.get("usage") {
+                            if !collected.is_null() {
+                                *usage = Some(collected.clone());
+                            }
                         }
-
-                        if !json_str.is_empty() {
-                            // Try to parse the JSON and extract content
-                            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(json_str)
-                            {
-                                if usage.is_none() {
-                                    if let Some(collected) = parsed.get("usage") {
-                                        if !collected.is_null() {
-                                            usage = Some(collected.clone());
-                                        }
-                                    }
-                                }
-                                if let Some(choices) =
-                                    parsed.get("choices").and_then(|c| c.as_array())
+                    }
+                    if let Some(choices) = parsed.get("choices").and_then(|c| c.as_array()) {
+                        if let Some(first_choice) = choices.first() {
+                            if let Some(delta) = first_choice.get("delta") {
+                                if let Some(content) =
+                                    delta.get("content").and_then(|c| c.as_str())
                                 {
-                                    if let Some(first_choice) = choices.first() {
-                                        if let Some(delta) = first_choice.get("delta") {
-                                            if let Some(content) =
-                                                delta.get("content").and_then(|c| c.as_str())
-                                            {
-                                                full_response.push_str(content);
-                                                // Emit just the content to frontend
-                                                let _ = app.emit("chat_stream_chunk", content);
-                                                stream_started = true;
-                                            }
-                                        }
-                                    }
+                                    full_response.push_str(content);
+                                    let _ = app.emit(
+                                        "chat_stream_chunk",
+                                        serde_json::json!({
+                                            "request_id": &req_id,
+                                            "chunk": content
+                                        }),
+                                    );
+                                    *stream_started = true;
                                 }
                             }
                         }
                     }
                 }
+            }
+        }
+        false
+    };
 
-                // Update buffer with incomplete line
-                buffer = incomplete_line;
+    while let Some(chunk) = stream.next().await {
+        // Check if this request was cancelled or superseded
+        {
+            let stream_state = app.state::<ActiveChatStreamState>();
+            if let Ok(guard) = stream_state.active_request_id.lock() {
+                if guard.as_deref() != Some(req_id.as_str()) {
+                    let _ = app.emit(
+                        "chat_stream_complete",
+                        serde_json::json!({
+                            "request_id": &req_id,
+                            "full_response": &full_response,
+                            "cancelled": true
+                        }),
+                    );
+                    return Ok(full_response);
+                }
+            };
+        }
+
+        match chunk {
+            Ok(bytes) => {
+                utf8_buf.extend_from_slice(&bytes);
+
+                // Decode only valid UTF-8 prefix, keeping incomplete trailing multi-byte sequence in utf8_buf
+                match std::str::from_utf8(&utf8_buf) {
+                    Ok(valid_str) => {
+                        line_buf.push_str(valid_str);
+                        utf8_buf.clear();
+                    }
+                    Err(e) => {
+                        let valid_up_to = e.valid_up_to();
+                        if valid_up_to > 0 {
+                            let valid_str =
+                                unsafe { std::str::from_utf8_unchecked(&utf8_buf[..valid_up_to]) };
+                            line_buf.push_str(valid_str);
+                            utf8_buf.drain(..valid_up_to);
+                        }
+                        if e.error_len().is_some() {
+                            // Truly invalid byte sequence: replace and advance
+                            let lossy = String::from_utf8_lossy(&utf8_buf);
+                            line_buf.push_str(&lossy);
+                            utf8_buf.clear();
+                        }
+                    }
+                }
+
+                // Process complete lines
+                while let Some(pos) = line_buf.find('\n') {
+                    let line: String = line_buf.drain(..=pos).collect();
+                    if process_sse_line(
+                        line.trim(),
+                        &mut full_response,
+                        &mut usage,
+                        &mut stream_started,
+                    ) {
+                        done_received = true;
+                        break;
+                    }
+                }
+
+                if done_received {
+                    break;
+                }
             }
             Err(e) => {
                 let sources = vec![e.to_string()];
                 let final_message = map_api_error_message(&error_rules, &sources);
+                let _ = app.emit(
+                    "chat_stream_error",
+                    serde_json::json!({
+                        "request_id": &req_id,
+                        "error": &final_message
+                    }),
+                );
                 tauri::async_runtime::spawn({
                     let app = app.clone();
                     let provider = provider.clone();
@@ -723,8 +812,38 @@ pub async fn chat_stream_response(
         }
     }
 
-    // Emit completion event
-    let _ = app.emit("chat_stream_complete", &full_response);
+    // Flush any remaining UTF-8 bytes and trailing buffered SSE line at EOF
+    if !utf8_buf.is_empty() {
+        line_buf.push_str(&String::from_utf8_lossy(&utf8_buf));
+        utf8_buf.clear();
+    }
+    if !done_received && !line_buf.trim().is_empty() {
+        let _ = process_sse_line(
+            line_buf.trim(),
+            &mut full_response,
+            &mut usage,
+            &mut stream_started,
+        );
+    }
+
+    // Clear active request if still ours
+    {
+        let stream_state = app.state::<ActiveChatStreamState>();
+        if let Ok(mut guard) = stream_state.active_request_id.lock() {
+            if guard.as_deref() == Some(req_id.as_str()) {
+                *guard = None;
+            }
+        };
+    }
+
+    // Emit completion event with request_id
+    let _ = app.emit(
+        "chat_stream_complete",
+        serde_json::json!({
+            "request_id": &req_id,
+            "full_response": &full_response
+        }),
+    );
 
     if stream_started && !full_response.is_empty() {
         tauri::async_runtime::spawn({

@@ -630,32 +630,43 @@ fn handle_move_window<R: Runtime>(app: &AppHandle<R>, direction: &str) {
                     }
                 };
 
-                // Clamp within virtual desktop bounds across available monitors
+                // Clamp to nearest valid monitor's physical bounds
                 if let Ok(monitors) = window.available_monitors() {
                     if !monitors.is_empty() {
-                        let mut min_x = i32::MAX;
-                        let mut min_y = i32::MAX;
-                        let mut max_x = i32::MIN;
-                        let mut max_y = i32::MIN;
-
-                        for m in &monitors {
-                            let pos = m.position();
-                            let size = m.size();
-                            min_x = min_x.min(pos.x);
-                            min_y = min_y.min(pos.y);
-                            max_x = max_x.max(pos.x + size.width as i32);
-                            max_y = max_y.max(pos.y + size.height as i32);
-                        }
-
                         let (win_w, win_h) = window
                             .outer_size()
                             .map(|s| (s.width as i32, s.height as i32))
                             .unwrap_or((600, 54));
 
-                        let upper_x = (max_x - win_w).max(min_x);
-                        let upper_y = (max_y - win_h).max(min_y);
-                        new_x = new_x.clamp(min_x, upper_x);
-                        new_y = new_y.clamp(min_y, upper_y);
+                        let win_center_x = new_x + win_w / 2;
+                        let win_center_y = new_y + win_h / 2;
+
+                        let mut best_rect: Option<(i32, i32, i32, i32, i64)> = None;
+                        for m in &monitors {
+                            let pos = m.position();
+                            let size = m.size();
+                            let mx = pos.x;
+                            let my = pos.y;
+                            let mx2 = pos.x + size.width as i32;
+                            let my2 = pos.y + size.height as i32;
+
+                            let cx = win_center_x.clamp(mx, mx2);
+                            let cy = win_center_y.clamp(my, my2);
+                            let dx = (win_center_x - cx) as i64;
+                            let dy = (win_center_y - cy) as i64;
+                            let dist_sq = dx * dx + dy * dy;
+
+                            if best_rect.map_or(true, |(_, _, _, _, best_d)| dist_sq < best_d) {
+                                best_rect = Some((mx, my, mx2, my2, dist_sq));
+                            }
+                        }
+
+                        if let Some((mx, my, mx2, my2, _)) = best_rect {
+                            let upper_x = (mx2 - win_w).max(mx);
+                            let upper_y = (my2 - win_h).max(my);
+                            new_x = new_x.clamp(mx, upper_x);
+                            new_y = new_y.clamp(my, upper_y);
+                        }
                     }
                 }
 

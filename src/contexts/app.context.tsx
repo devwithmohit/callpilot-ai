@@ -243,6 +243,8 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       } catch {
         console.warn("Failed to parse selected AI provider");
       }
+    } else {
+      setSelectedAIProvider({ provider: "", variables: {} });
     }
 
     // Load selected STT provider
@@ -258,6 +260,8 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       } catch {
         console.warn("Failed to parse selected STT provider");
       }
+    } else {
+      setSelectedSttProvider({ provider: "", variables: {} });
     }
 
     // Load customizable state

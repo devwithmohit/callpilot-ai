@@ -12,7 +12,7 @@ import {
 } from "@/lib";
 
 export function useCustomAiProviders() {
-  const { loadData } = useApp();
+  const { loadData, selectedAIProvider, onSetSelectedAIProvider } = useApp();
   const [showForm, setShowForm] = useState(false);
   const [editingProvider, setEditingProvider] = useState<string | null>(null);
   const [formData, setFormData] = useState<TYPE_PROVIDER>({
@@ -73,6 +73,9 @@ export function useCustomAiProviders() {
           }
         } catch {
           // Ignore malformed selection JSON
+        }
+        if (selectedAIProvider.provider === deleteConfirm) {
+          onSetSelectedAIProvider({ provider: "", variables: {} });
         }
         setDeleteConfirm(null);
         loadData(); // Refresh data

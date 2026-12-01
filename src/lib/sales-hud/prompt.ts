@@ -118,6 +118,36 @@ export interface RecentClientTurn {
   timestamp: number;
 }
 
+const ECHO_STOPWORDS = new Set([
+  "a", "an", "the", "is", "are", "was", "were", "be", "been", "being",
+  "am", "i", "you", "we", "they", "he", "she", "it", "this", "that",
+  "these", "those", "and", "or", "but", "if", "of", "in", "on", "at",
+  "to", "for", "with", "as", "by", "from", "so", "just", "very", "really",
+  // Common Hindi/Hinglish fillers/stopwords
+  "hai", "hain", "ho", "ka", "ki", "ke", "ko", "me", "mein", "se", "par",
+  "aur", "toh", "bhi", "kya", "nahi", "haan", "ji", "ye", "wo", "hum", "aap",
+]);
+
+function hasOrderedContiguousMatch(
+  micTokens: string[],
+  clientTokens: string[],
+  ngramSize = 3
+): boolean {
+  if (micTokens.length < ngramSize || clientTokens.length < ngramSize) {
+    return false;
+  }
+  const clientGrams = new Set<string>();
+  for (let i = 0; i <= clientTokens.length - ngramSize; i++) {
+    clientGrams.add(clientTokens.slice(i, i + ngramSize).join(" "));
+  }
+  for (let i = 0; i <= micTokens.length - ngramSize; i++) {
+    if (clientGrams.has(micTokens.slice(i, i + ngramSize).join(" "))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function isAcousticEcho(
   micText: string,
   recentClientTurns: string | RecentClientTurn[],
@@ -133,13 +163,13 @@ export function isAcousticEcho(
       .split(/\s+/)
       .filter(Boolean);
 
-  const micWords = normalize(micText);
-  if (micWords.length === 0) {
+  const micAll = normalize(micText);
+  if (micAll.length === 0) {
     return false;
   }
 
-  // Allow short natural acknowledgments/replies (<= 3 words) unless exact multi-word substring bleed
-  const micJoined = micWords.join(" ");
+  const micContent = micAll.filter((w) => !ECHO_STOPWORDS.has(w));
+  const micJoined = micAll.join(" ");
 
   const turns: Array<{ text: string; elapsed: number }> =
     typeof recentClientTurns === "string"
@@ -154,33 +184,49 @@ export function isAcousticEcho(
       continue;
     }
 
-    const clientWordsList = normalize(turn.text);
-    if (clientWordsList.length === 0) continue;
+    const clientAll = normalize(turn.text);
+    if (clientAll.length === 0) continue;
 
-    const clientJoined = clientWordsList.join(" ");
+    // Exact multi-word contiguous substring match
+    const clientJoined = clientAll.join(" ");
     if (micJoined.length >= 12 && clientJoined.includes(micJoined)) {
       return true;
     }
 
-    if (micWords.length <= 3) {
+    // Require >= 4 non-stopword tokens or a contiguous 3-gram match so short user replies are never suppressed
+    if (micContent.length <= 2) {
       continue;
     }
 
-    const clientWords = new Set(clientWordsList);
-    let matched = 0;
-    for (const word of micWords) {
-      if (clientWords.has(word)) {
-        matched += 1;
+    if (hasOrderedContiguousMatch(micAll, clientAll, 3)) {
+      return true;
+    }
+
+    // Ordered subsequence coverage over content (non-stopword) tokens
+    const clientContent = clientAll.filter((w) => !ECHO_STOPWORDS.has(w));
+    if (clientContent.length === 0) continue;
+
+    let ci = 0;
+    let orderedMatches = 0;
+    for (const mw of micContent) {
+      while (ci < clientContent.length && clientContent[ci] !== mw) {
+        ci++;
+      }
+      if (ci < clientContent.length) {
+        orderedMatches++;
+        ci++;
       }
     }
 
-    if (matched / micWords.length >= threshold) {
+    if (orderedMatches / micContent.length >= threshold) {
       return true;
     }
   }
 
   return false;
 }
+
+export const isSpeakerEcho = isAcousticEcho;
 
 export function formatTranscriptForSummary(
   messages: TranscriptMessageLike[]
