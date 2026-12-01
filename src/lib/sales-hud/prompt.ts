@@ -65,11 +65,33 @@ MANDATORY OUTPUT FORMAT:
 <hud>{"phase":1|2|3|4,"phaseLabel":"string","checklist":{"problem":boolean,"budget":boolean,"decisionMaker":boolean,"timeline":boolean},"keywords":["string"],"closingSignal":"continue"|"push_close"|"wrap_up","signalReason":"string"}</hud>${preCallSection}`;
 }
 
-export const POST_CALL_SUMMARY_PROMPT = `You are a B2B sales strategist. Based on the discovery call transcript and context, produce a concise post-call report in clean markdown with these 4 sections:
-1. **Call Summary**: 3–4 bullet points covering key takeaways.
+const SUMMARY_MODE_SECTIONS: Record<CallMode, string> = {
+  universal: `1. **Call Summary**: 3–4 bullet points covering key takeaways.
+2. **Confirmed Pain Points / Key Topics**: Exact problems, needs, or topics mentioned.
+3. **Qualification & Open Items**: Status of Problem, Budget, Decision Maker, and Timeline (Confirmed / Missing / Not discussed).
+4. **Follow-Up Email Draft**: A crisp, personalized, ready-to-send email recapping the call and proposing the next concrete step.`,
+  b2b_sales: `1. **Call Summary**: 3–4 bullet points covering key takeaways.
 2. **Confirmed Pain Points**: Exact client problems and business impact mentioned.
-3. **Deal Qualification (BANT)**: Status of Problem, Budget, Decision Maker, and Timeline (Confirmed / Missing / Risk).
-4. **Follow-Up Email Draft**: A crisp, personalized, ready-to-send email recapping the call and proposing the next concrete step.`;
+3. **Deal Qualification (BANT)**: Status of Problem, Budget, Decision Maker, and Timeline (Confirmed / Missing / Not discussed).
+4. **Follow-Up Email Draft**: A crisp, personalized, ready-to-send email recapping the call and proposing the next concrete step.`,
+  job_interview: `1. **Interview Summary**: 3–4 bullet points covering role fit and key discussion themes.
+2. **Questions & Key Strengths Highlighted**: Technical/behavioral topics covered and strong points made.
+3. **Gaps / Follow-Up Items**: Any unaddressed questions, compensation/timeline items, or next steps (mark unmentioned items as "Not discussed").
+4. **Thank-You & Follow-Up Email Draft**: A crisp, personalized thank-you note reinforcing fit and next steps.`,
+  client_discovery: `1. **Discovery Summary**: 3–4 bullet points covering current workflow and bottlenecks.
+2. **Diagnosed Requirements & Pain Points**: Exact client bottlenecks, systems, and success metrics mentioned.
+3. **Scope & Readiness (BANT)**: Status of Problem, Budget, Decision Maker, and Timeline (Confirmed / Missing / Not discussed).
+4. **Discovery Recap Email Draft**: A crisp, personalized email summarizing findings and proposing the next scoping step.`,
+};
+
+export function getPostCallSummaryPrompt(callMode: CallMode = "universal"): string {
+  return `You are an expert call strategist. Based ONLY on the call transcript and context provided, produce a concise post-call report in clean markdown with these 4 sections:
+${SUMMARY_MODE_SECTIONS[callMode]}
+
+STRICT ACCURACY RULE: Never invent, assume, or extrapolate details not explicitly stated in the transcript or pre-call context. Mark any unmentioned item as "Not discussed".`;
+}
+
+export const POST_CALL_SUMMARY_PROMPT = getPostCallSummaryPrompt("universal");
 
 export type SpeakerSource = "client" | "user" | "assistant";
 
@@ -91,17 +113,18 @@ export interface TranscriptMessageLike {
   content: string;
 }
 
+export interface RecentClientTurn {
+  text: string;
+  timestamp: number;
+}
+
 export function isAcousticEcho(
   micText: string,
-  recentClientText: string,
-  elapsedMs: number,
-  windowMs = 5000,
+  recentClientTurns: string | RecentClientTurn[],
+  elapsedOrNowMs: number,
+  windowMs = 8000,
   threshold = 0.65
 ): boolean {
-  if (!recentClientText || elapsedMs < 0 || elapsedMs > windowMs) {
-    return false;
-  }
-
   const normalize = (text: string): string[] =>
     text
       .toLowerCase()
@@ -111,20 +134,52 @@ export function isAcousticEcho(
       .filter(Boolean);
 
   const micWords = normalize(micText);
-  const clientWords = new Set(normalize(recentClientText));
-
-  if (micWords.length === 0 || clientWords.size === 0) {
+  if (micWords.length === 0) {
     return false;
   }
 
-  let matched = 0;
-  for (const word of micWords) {
-    if (clientWords.has(word)) {
-      matched += 1;
+  // Allow short natural acknowledgments/replies (<= 3 words) unless exact multi-word substring bleed
+  const micJoined = micWords.join(" ");
+
+  const turns: Array<{ text: string; elapsed: number }> =
+    typeof recentClientTurns === "string"
+      ? [{ text: recentClientTurns, elapsed: elapsedOrNowMs }]
+      : recentClientTurns.map((t) => ({
+          text: t.text,
+          elapsed: elapsedOrNowMs - t.timestamp,
+        }));
+
+  for (const turn of turns) {
+    if (!turn.text || turn.elapsed < 0 || turn.elapsed > windowMs) {
+      continue;
+    }
+
+    const clientWordsList = normalize(turn.text);
+    if (clientWordsList.length === 0) continue;
+
+    const clientJoined = clientWordsList.join(" ");
+    if (micJoined.length >= 12 && clientJoined.includes(micJoined)) {
+      return true;
+    }
+
+    if (micWords.length <= 3) {
+      continue;
+    }
+
+    const clientWords = new Set(clientWordsList);
+    let matched = 0;
+    for (const word of micWords) {
+      if (clientWords.has(word)) {
+        matched += 1;
+      }
+    }
+
+    if (matched / micWords.length >= threshold) {
+      return true;
     }
   }
 
-  return matched / micWords.length >= threshold;
+  return false;
 }
 
 export function formatTranscriptForSummary(

@@ -35,13 +35,28 @@ impl Default for VadConfig {
             hop_size: 1024,
             sensitivity_rms: 0.012, // Much less sensitive - only real speech
             peak_threshold: 0.035,  // Higher threshold - filters clicks/noise
-            silence_chunks: 34,     // ~720ms natural pause before stopping
+            silence_chunks: 48,     // ~1.0s natural pause before stopping
             min_speech_chunks: 7,   // ~0.16s - captures short answers
             pre_speech_chunks: 12,  // ~0.27s - enough to catch word start
             noise_gate_threshold: 0.003, // Stronger noise filtering
             max_recording_duration_secs: 12, // 12s cap so full sentences finish cleanly
         }
     }
+}
+
+fn validate_vad_config(config: &VadConfig) -> Result<(), String> {
+    if config.hop_size == 0 {
+        return Err("Invalid hop_size: must be greater than 0".to_string());
+    }
+    if config.sensitivity_rms < 0.0 || config.sensitivity_rms > 1.0 {
+        return Err("Invalid sensitivity_rms: must be 0.0-1.0".to_string());
+    }
+    if config.max_recording_duration_secs == 0 || config.max_recording_duration_secs > 3600 {
+        return Err(
+            "Invalid max_recording_duration_secs: must be 1-3600 (1 hour)".to_string(),
+        );
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -65,8 +80,9 @@ pub async fn start_system_audio_capture(
         }
     }
 
-    // Update VAD config if provided
+    // Validate and update VAD config if provided
     if let Some(config) = vad_config {
+        validate_vad_config(&config)?;
         let mut vad_cfg = state
             .vad_config
             .lock()
@@ -112,17 +128,26 @@ pub async fn start_system_audio_capture(
 
     let state_clone = app.state::<crate::AudioState>();
     let task = tokio::spawn(async move {
-        if vad_config.enabled {
-            run_vad_capture(app_clone.clone(), stream, sr, vad_config).await;
+        let unexpected_exit = if vad_config.enabled {
+            run_vad_capture(app_clone.clone(), stream, sr, vad_config).await
         } else {
             run_continuous_capture(app_clone.clone(), stream, sr, vad_config).await;
-        }
+            false
+        };
 
         let state = app_clone.state::<crate::AudioState>();
-        {
-            if let Ok(mut guard) = state.stream_task.lock() {
-                *guard = None;
-            };
+        if let Ok(mut guard) = state.stream_task.lock() {
+            *guard = None;
+        }
+        if let Ok(mut cap) = state.is_capturing.lock() {
+            *cap = false;
+        }
+        if unexpected_exit {
+            let _ = app_clone.emit(
+                "system-audio-error",
+                "Audio device disconnected or stream ended unexpectedly",
+            );
+            let _ = app_clone.emit("system-audio-stopped", ());
         }
     });
 
@@ -135,12 +160,13 @@ pub async fn start_system_audio_capture(
 }
 
 // VAD-enabled capture - OPTIMIZED for real-time speech detection
+// Returns true if exited unexpectedly (e.g., device disconnect), false on normal stop.
 async fn run_vad_capture(
     app: AppHandle,
     stream: impl StreamExt<Item = f32> + Unpin,
     sr: u32,
     config: VadConfig,
-) {
+) -> bool {
     let mut stream = stream;
     let mut buffer: VecDeque<f32> = VecDeque::new();
     let mut pre_speech: VecDeque<f32> =
@@ -150,8 +176,36 @@ async fn run_vad_capture(
     let mut silence_chunks = 0;
     let mut speech_chunks = 0;
     let max_samples = sr as usize * config.max_recording_duration_secs.min(12).max(1) as usize; // 12s safety cap per live utterance
+    let overlap_samples = (sr as usize * 8) / 10; // ~0.8s overlap carryover across 12s boundary
 
-    while let Some(sample) = stream.next().await {
+    let stop_flag = Arc::new(AtomicBool::new(false));
+    let stop_flag_for_listener = stop_flag.clone();
+    let stop_listener = app.listen("stop-vad-capture", move |_| {
+        stop_flag_for_listener.store(true, Ordering::Release);
+    });
+
+    let mut unexpected_exit = false;
+
+    loop {
+        if stop_flag.load(Ordering::Acquire) {
+            break;
+        }
+
+        let sample = tokio::select! {
+            sample_opt = stream.next() => {
+                match sample_opt {
+                    Some(s) => s,
+                    None => {
+                        unexpected_exit = !stop_flag.load(Ordering::Acquire);
+                        break;
+                    }
+                }
+            }
+            _ = tokio::time::sleep(tokio::time::Duration::from_millis(50)) => {
+                continue;
+            }
+        };
+
         buffer.push_back(sample);
 
         // Process in fixed chunks for VAD analysis
@@ -185,16 +239,18 @@ async fn run_vad_capture(
                 speech_buffer.extend_from_slice(&mono);
                 silence_chunks = 0; // Reset silence counter on any speech
 
-                // Safety cap: force emit if exceeds 30s
+                // Safety cap: emit segment AND retain ~0.8s trailing overlap for next segment
                 if speech_buffer.len() > max_samples {
                     let normalized_buffer = normalize_audio_level(&speech_buffer, 0.1);
                     if let Ok(b64) = samples_to_wav_b64(sr, &normalized_buffer) {
-                        // let duration = speech_buffer.len() as f32 / sr as f32;
                         let _ = app.emit("speech-detected", b64);
                     }
-                    speech_buffer.clear();
-                    in_speech = false;
-                    speech_chunks = 0;
+                    let keep = overlap_samples.min(speech_buffer.len());
+                    let tail = speech_buffer[speech_buffer.len() - keep..].to_vec();
+                    speech_buffer = tail;
+                    in_speech = true;
+                    silence_chunks = 0;
+                    speech_chunks = (keep / config.hop_size).max(1);
                 }
             } else {
                 // Silence detected
@@ -221,7 +277,6 @@ async fn run_vad_capture(
                             // Emit complete speech segment
                             let normalized_buffer = normalize_audio_level(&speech_buffer, 0.1);
                             if let Ok(b64) = samples_to_wav_b64(sr, &normalized_buffer) {
-                                // let duration = speech_buffer.len() as f32 / sr as f32;
                                 let _ = app.emit("speech-detected", b64);
                             } else {
                                 error!("Failed to encode speech to WAV");
@@ -257,6 +312,18 @@ async fn run_vad_capture(
             }
         }
     }
+
+    app.unlisten(stop_listener);
+
+    // Flush any remaining speech buffer on stop
+    if in_speech && speech_chunks >= config.min_speech_chunks && !speech_buffer.is_empty() {
+        let normalized_buffer = normalize_audio_level(&speech_buffer, 0.1);
+        if let Ok(b64) = samples_to_wav_b64(sr, &normalized_buffer) {
+            let _ = app.emit("speech-detected", b64);
+        }
+    }
+
+    unexpected_exit
 }
 
 // Continuous capture (VAD disabled)
@@ -465,20 +532,25 @@ fn samples_to_wav_b64(sample_rate: u32, mono_f32: &[f32]) -> Result<String, Stri
 pub async fn stop_system_audio_capture(app: AppHandle) -> Result<(), String> {
     let state = app.state::<crate::AudioState>();
 
-    // Abort task in separate scope (Send trait fix)
-    {
+    // Signal VAD loop to flush any remaining speech buffer cleanly
+    let _ = app.emit("stop-vad-capture", ());
+
+    let task_opt = {
         let mut guard = state
             .stream_task
             .lock()
             .map_err(|e| format!("Failed to acquire task lock: {}", e))?;
+        guard.take()
+    };
 
-        if let Some(task) = guard.take() {
+    if let Some(mut task) = task_opt {
+        if tokio::time::timeout(tokio::time::Duration::from_millis(500), &mut task)
+            .await
+            .is_err()
+        {
             task.abort();
         }
     }
-
-    // LONGER delay for proper cleanup (300ms instead of 150ms)
-    tokio::time::sleep(tokio::time::Duration::from_millis(300)).await;
 
     // Mark as not capturing
     *state
@@ -487,7 +559,7 @@ pub async fn stop_system_audio_capture(app: AppHandle) -> Result<(), String> {
         .map_err(|e| format!("Failed to update capturing state: {}", e))? = false;
 
     // Additional cleanup delay (CRITICAL for mic indicator)
-    tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
+    tokio::time::sleep(tokio::time::Duration::from_millis(150)).await;
 
     // Emit stopped event
     let _ = app.emit("capture-stopped", ());
@@ -505,9 +577,28 @@ pub async fn manual_stop_continuous(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn check_system_audio_access(_app: AppHandle) -> Result<bool, String> {
-    match SpeakerInput::new() {
-        Ok(_) => Ok(true),
+pub fn check_system_audio_access(_app: AppHandle, device_id: Option<String>) -> Result<bool, String> {
+    match SpeakerInput::new_with_device(device_id) {
+        Ok(input) => {
+            #[cfg(target_os = "windows")]
+            {
+                match input.stream() {
+                    Ok(stream) => {
+                        drop(stream);
+                        Ok(true)
+                    }
+                    Err(e) => {
+                        error!("Windows WASAPI stream check failed: {}", e);
+                        Ok(false)
+                    }
+                }
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                drop(input);
+                Ok(true)
+            }
+        }
         Err(e) => {
             error!("System audio access check failed: {}", e);
             Ok(false)
@@ -572,13 +663,7 @@ pub async fn get_vad_config(app: AppHandle) -> Result<VadConfig, String> {
 
 #[tauri::command]
 pub async fn update_vad_config(app: AppHandle, config: VadConfig) -> Result<(), String> {
-    // Validate config
-    if config.sensitivity_rms < 0.0 || config.sensitivity_rms > 1.0 {
-        return Err("Invalid sensitivity_rms: must be 0.0-1.0".to_string());
-    }
-    if config.max_recording_duration_secs > 3600 {
-        return Err("Invalid max_recording_duration_secs: must be <= 3600 (1 hour)".to_string());
-    }
+    validate_vad_config(&config)?;
 
     let state = app.state::<crate::AudioState>();
     *state

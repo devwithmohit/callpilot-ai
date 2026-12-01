@@ -26,8 +26,17 @@ const AutoSpeechVADInternal = ({
 
   const audioConstraints: MediaTrackConstraints =
     microphoneDeviceId && microphoneDeviceId !== "default"
-      ? { deviceId: { exact: microphoneDeviceId } }
-      : {};
+      ? {
+          deviceId: { exact: microphoneDeviceId },
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        }
+      : {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        };
 
   const vad = useMicVAD({
     userSpeakingThreshold: 0.6,

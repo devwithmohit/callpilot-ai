@@ -266,6 +266,8 @@ export async function updateConversation(
   const db = await getDatabase();
 
   try {
+    await db.execute("BEGIN TRANSACTION");
+
     // Update conversation
     const updateResult = await db.execute(
       "UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?",
@@ -276,69 +278,41 @@ export async function updateConversation(
       throw new Error("Conversation not found");
     }
 
-    // Get existing messages for backup
-    const existingMessages = await db.select<DbMessage[]>(
-      "SELECT * FROM messages WHERE conversation_id = ?",
-      [conversation.id]
-    );
-
     // Delete existing messages
     await db.execute("DELETE FROM messages WHERE conversation_id = ?", [
       conversation.id,
     ]);
 
     // Insert updated messages
-    try {
-      for (const message of conversation.messages) {
-        if (!validateMessage(message)) {
-          console.warn("Skipping invalid message in conversation update");
-          continue;
-        }
-
-        const attachedFilesJson = message.attachedFiles
-          ? JSON.stringify(message.attachedFiles)
-          : null;
-
-        await db.execute(
-          "INSERT INTO messages (id, conversation_id, role, content, timestamp, attached_files, source) VALUES (?, ?, ?, ?, ?, ?, ?)",
-          [
-            message.id,
-            conversation.id,
-            message.role,
-            message.content,
-            message.timestamp,
-            attachedFilesJson,
-            message.source ?? (message.role === "assistant" ? "assistant" : "client"),
-          ]
-        );
+    for (const message of conversation.messages) {
+      if (!validateMessage(message)) {
+        console.warn("Skipping invalid message in conversation update");
+        continue;
       }
-    } catch (messageError) {
-      // Rollback: restore original messages
-      console.error(
-        "Failed to insert new messages, restoring backup:",
-        messageError
+
+      const attachedFilesJson = message.attachedFiles
+        ? JSON.stringify(message.attachedFiles)
+        : null;
+
+      await db.execute(
+        "INSERT INTO messages (id, conversation_id, role, content, timestamp, attached_files, source) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [
+          message.id,
+          conversation.id,
+          message.role,
+          message.content,
+          message.timestamp,
+          attachedFilesJson,
+          message.source ??
+            (message.role === "assistant" ? "assistant" : "client"),
+        ]
       );
-      for (const msg of existingMessages) {
-        await db
-          .execute(
-            "INSERT INTO messages (id, conversation_id, role, content, timestamp, attached_files, source) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            [
-              msg.id,
-              msg.conversation_id,
-              msg.role,
-              msg.content,
-              msg.timestamp,
-              msg.attached_files,
-              msg.source ?? (msg.role === "assistant" ? "assistant" : "client"),
-            ]
-          )
-          .catch(() => {});
-      }
-      throw messageError;
     }
 
+    await db.execute("COMMIT");
     return conversation;
   } catch (error) {
+    await db.execute("ROLLBACK").catch(() => {});
     console.error("Failed to update conversation:", error);
     throw error;
   }
@@ -549,11 +523,11 @@ export async function migrateLocalStorageToSQLite(): Promise<{
       }
     }
 
-    // Mark migration as complete even if some failed
-    safeLocalStorage.setItem(migrationKey, "true");
-
-    // Clear localStorage chat history after migration attempt
-    safeLocalStorage.removeItem(LEGACY_CHAT_HISTORY_KEY);
+    if (errorCount === 0) {
+      // Mark migration as complete and clear legacy storage only when all conversations migrated cleanly
+      safeLocalStorage.setItem(migrationKey, "true");
+      safeLocalStorage.removeItem(LEGACY_CHAT_HISTORY_KEY);
+    }
 
     const message =
       errorCount > 0

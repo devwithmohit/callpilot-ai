@@ -619,7 +619,7 @@ fn handle_move_window<R: Runtime>(app: &AppHandle<R>, direction: &str) {
         match window.outer_position() {
             Ok(current_pos) => {
                 let step = 12;
-                let (new_x, new_y) = match direction {
+                let (mut new_x, mut new_y) = match direction {
                     "up" => (current_pos.x, current_pos.y - step),
                     "down" => (current_pos.x, current_pos.y + step),
                     "left" => (current_pos.x - step, current_pos.y),
@@ -629,6 +629,35 @@ fn handle_move_window<R: Runtime>(app: &AppHandle<R>, direction: &str) {
                         return;
                     }
                 };
+
+                // Clamp within virtual desktop bounds across available monitors
+                if let Ok(monitors) = window.available_monitors() {
+                    if !monitors.is_empty() {
+                        let mut min_x = i32::MAX;
+                        let mut min_y = i32::MAX;
+                        let mut max_x = i32::MIN;
+                        let mut max_y = i32::MIN;
+
+                        for m in &monitors {
+                            let pos = m.position();
+                            let size = m.size();
+                            min_x = min_x.min(pos.x);
+                            min_y = min_y.min(pos.y);
+                            max_x = max_x.max(pos.x + size.width as i32);
+                            max_y = max_y.max(pos.y + size.height as i32);
+                        }
+
+                        let (win_w, win_h) = window
+                            .outer_size()
+                            .map(|s| (s.width as i32, s.height as i32))
+                            .unwrap_or((600, 54));
+
+                        let upper_x = (max_x - win_w).max(min_x);
+                        let upper_y = (max_y - win_h).max(min_y);
+                        new_x = new_x.clamp(min_x, upper_x);
+                        new_y = new_y.clamp(min_y, upper_y);
+                    }
+                }
 
                 if let Err(e) =
                     window.set_position(tauri::Position::Physical(tauri::PhysicalPosition {

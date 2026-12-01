@@ -28,11 +28,11 @@ async function fetchPluelySTT(audio: File | Blob): Promise<string> {
     if (response.success && response.transcription) {
       return response.transcription;
     } else {
-      return response.error || "Transcription failed";
+      throw new Error(response.error || "Transcription failed");
     }
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
-    return `Pluely STT Error: ${errorMessage}`;
+    throw new Error(`Pluely STT Error: ${errorMessage}`);
   }
 }
 
@@ -43,6 +43,7 @@ export interface STTParams {
     variables: Record<string, string>;
   };
   audio: File | Blob;
+  signal?: AbortSignal;
 }
 
 /**
@@ -52,7 +53,7 @@ export async function fetchSTT(params: STTParams): Promise<string> {
   let warnings: string[] = [];
 
   try {
-    const { provider, selectedProvider, audio } = params;
+    const { provider, selectedProvider, audio, signal } = params;
 
     // Check if we should use Pluely API instead
     const usePluelyAPI = await shouldUsePluelyAPI();
@@ -194,6 +195,7 @@ export async function fetchSTT(params: STTParams): Promise<string> {
         method: curlJson.method || "POST",
         headers: finalHeaders,
         body: curlJson.method === "GET" ? undefined : body,
+        signal,
       });
     } catch (e) {
       throw new Error(`Network error: ${e instanceof Error ? e.message : e}`);
@@ -228,7 +230,7 @@ export async function fetchSTT(params: STTParams): Promise<string> {
     const transcription = (getByPath(data, path) || "").trim();
 
     if (!transcription) {
-      return [...warnings, "No transcription found"].join("; ");
+      throw new Error("No transcription found");
     }
 
     // Return transcription with any warnings

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { TYPE_PROVIDER } from "@/types";
-import { SPEECH_TO_TEXT_PROVIDERS } from "@/config";
+import { SPEECH_TO_TEXT_PROVIDERS, STORAGE_KEYS } from "@/config";
 import { useApp } from "@/contexts";
 import {
   addCustomSttProvider,
@@ -8,6 +8,7 @@ import {
   removeCustomSttProvider,
   updateCustomSttProvider,
   validateCurl,
+  safeLocalStorage,
 } from "@/lib";
 
 export function useCustomSttProviders() {
@@ -60,6 +61,19 @@ export function useCustomSttProviders() {
     try {
       const success = removeCustomSttProvider(deleteConfirm);
       if (success) {
+        try {
+          const selectedRaw = safeLocalStorage.getItem(
+            STORAGE_KEYS.SELECTED_STT_PROVIDER
+          );
+          if (selectedRaw) {
+            const parsed = JSON.parse(selectedRaw);
+            if (parsed?.provider === deleteConfirm) {
+              safeLocalStorage.removeItem(STORAGE_KEYS.SELECTED_STT_PROVIDER);
+            }
+          }
+        } catch {
+          // Ignore malformed selection JSON
+        }
         setDeleteConfirm(null);
         loadData(); // Refresh data
       }

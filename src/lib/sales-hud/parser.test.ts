@@ -9,6 +9,7 @@ import {
   buildSalesCoPilotPrompt,
   formatSpeakerTurn,
   formatTranscriptForSummary,
+  getPostCallSummaryPrompt,
   isAcousticEcho,
 } from "./prompt.ts";
 import { DEFAULT_PRE_CALL_CONTEXT } from "./types.ts";
@@ -147,18 +148,65 @@ test("buildSalesCoPilotPrompt injects context only when enabled", () => {
   assert.match(interviewPrompt, /STAR/);
 });
 
-test("isAcousticEcho discards mic duplicates >= 65% within 5s and keeps distinct speech", () => {
-  const clientText = "We are spending twelve hours a week on manual CSV exports";
+test("DEFAULT_PRE_CALL_CONTEXT defaults to universal mode and enabled=true", () => {
+  assert.equal(DEFAULT_PRE_CALL_CONTEXT.callMode, "universal");
+  assert.equal(DEFAULT_PRE_CALL_CONTEXT.enabled, true);
+});
+
+test("getPostCallSummaryPrompt is mode-aware and forbids inventing unmentioned facts", () => {
+  const salesSummary = getPostCallSummaryPrompt("b2b_sales");
+  assert.match(salesSummary, /Deal Qualification \(BANT\)/);
+  assert.match(salesSummary, /Not discussed/);
+
+  const interviewSummary = getPostCallSummaryPrompt("job_interview");
+  assert.match(interviewSummary, /Interview Summary/);
+  assert.match(interviewSummary, /Thank-You & Follow-Up Email Draft/);
+  assert.match(interviewSummary, /Not discussed/);
+});
+
+test("isAcousticEcho checks multi-turn 8s window and allows short acknowledgments", () => {
+  const now = 10_000;
+  const recentTurns = [
+    {
+      text: "We are spending twelve hours a week on manual CSV exports",
+      timestamp: now - 2000,
+    },
+    {
+      text: "And our finance team still reconciles invoices by hand",
+      timestamp: now - 6000,
+    },
+  ];
+
+  // Speaker bleed within 8s window
   assert.equal(
-    isAcousticEcho("spending twelve hours a week on manual CSV", clientText, 1200),
+    isAcousticEcho(
+      "our finance team still reconciles invoices by hand",
+      recentTurns,
+      now
+    ),
     true
   );
+
+  // Short natural acknowledgment should not be suppressed
+  assert.equal(isAcousticEcho("Got it, makes sense", recentTurns, now), false);
+
+  // Outside 8s window
   assert.equal(
-    isAcousticEcho("spending twelve hours a week on manual CSV", clientText, 6200),
+    isAcousticEcho(
+      "spending twelve hours a week on manual CSV",
+      [{ text: recentTurns[0].text, timestamp: now - 9500 }],
+      now
+    ),
     false
   );
+
+  // Distinct user question
   assert.equal(
-    isAcousticEcho("How many engineers maintain that pipeline?", clientText, 1000),
+    isAcousticEcho(
+      "How many engineers maintain that pipeline?",
+      recentTurns,
+      now
+    ),
     false
   );
 });

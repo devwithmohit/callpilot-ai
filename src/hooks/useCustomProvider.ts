@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { TYPE_PROVIDER } from "@/types";
-import { AI_PROVIDERS } from "@/config";
+import { AI_PROVIDERS, STORAGE_KEYS } from "@/config";
 import { useApp } from "@/contexts";
 import {
   getCustomAiProviders,
@@ -8,6 +8,7 @@ import {
   updateCustomAiProvider,
   removeCustomAiProvider,
   validateCurl,
+  safeLocalStorage,
 } from "@/lib";
 
 export function useCustomAiProviders() {
@@ -60,6 +61,19 @@ export function useCustomAiProviders() {
     try {
       const success = removeCustomAiProvider(deleteConfirm);
       if (success) {
+        try {
+          const selectedRaw = safeLocalStorage.getItem(
+            STORAGE_KEYS.SELECTED_AI_PROVIDER
+          );
+          if (selectedRaw) {
+            const parsed = JSON.parse(selectedRaw);
+            if (parsed?.provider === deleteConfirm) {
+              safeLocalStorage.removeItem(STORAGE_KEYS.SELECTED_AI_PROVIDER);
+            }
+          }
+        } catch {
+          // Ignore malformed selection JSON
+        }
         setDeleteConfirm(null);
         loadData(); // Refresh data
       }

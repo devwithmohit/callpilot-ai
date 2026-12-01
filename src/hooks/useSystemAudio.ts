@@ -27,13 +27,14 @@ import {
   DEFAULT_PRE_CALL_CONTEXT,
   SALES_PRECALL_STORAGE_KEY,
   buildSalesCoPilotPrompt,
-  POST_CALL_SUMMARY_PROMPT,
   extractHudFromStream,
   mergeHudState,
   createInitialHudState,
   formatSpeakerTurn,
   formatTranscriptForSummary,
+  getPostCallSummaryPrompt,
   isAcousticEcho,
+  RecentClientTurn,
 } from "@/lib/sales-hud";
 
 // VAD Configuration interface matching Rust
@@ -55,7 +56,7 @@ const DEFAULT_VAD_CONFIG: VadConfig = {
   hop_size: 1024,
   sensitivity_rms: 0.012, // Much less sensitive - only real speech
   peak_threshold: 0.035, // Higher threshold - filters clicks/noise
-  silence_chunks: 34, // ~720ms natural pause
+  silence_chunks: 48, // ~1.0s natural pause
   min_speech_chunks: 7, // ~0.16s - captures short answers
   pre_speech_chunks: 12, // ~0.27s - enough to catch word start
   noise_gate_threshold: 0.003, // Stronger noise filtering
@@ -157,12 +158,15 @@ export function useSystemAudio() {
     allSttProvidersRef.current = allSttProviders;
   }, [allSttProviders]);
 
-  const lastClientUtteranceRef = useRef<{ text: string; timestamp: number }>({
-    text: "",
-    timestamp: 0,
-  });
+  const recentClientTurnsRef = useRef<RecentClientTurn[]>([]);
   const pendingClientChunksRef = useRef<string[]>([]);
   const clientMergeTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const activeRequestIdRef = useRef<number>(0);
+  const pendingSaveRef = useRef<ChatConversation | null>(null);
+  const conversationRef = useRef<ChatConversation>(conversation);
+  useEffect(() => {
+    conversationRef.current = conversation;
+  }, [conversation]);
   const useSystemPromptRef = useRef(useSystemPrompt);
   useEffect(() => {
     useSystemPromptRef.current = useSystemPrompt;
@@ -191,8 +195,17 @@ export function useSystemAudio() {
 
   const micAudioConstraints: MediaTrackConstraints =
     selectedAudioDevices.input.id && selectedAudioDevices.input.id !== "default"
-      ? { deviceId: { exact: selectedAudioDevices.input.id } }
-      : {};
+      ? {
+          deviceId: { exact: selectedAudioDevices.input.id },
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        }
+      : {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        };
 
   const micVad = useMicVAD({
     userSpeakingThreshold: 0.6,
@@ -224,14 +237,17 @@ export function useSystemAudio() {
           audio: audioBlob,
         });
 
-        if (transcription && transcription.trim().length >= 10 && capturingRef.current) {
+        if (transcription && transcription.trim().length >= 3 && capturingRef.current) {
           const cleanedMic = transcription.trim();
-          const lastClient = lastClientUtteranceRef.current;
+          const now = Date.now();
+          recentClientTurnsRef.current = recentClientTurnsRef.current.filter(
+            (t) => now - t.timestamp <= 8000
+          );
           if (
             isAcousticEcho(
               cleanedMic,
-              lastClient.text,
-              Date.now() - lastClient.timestamp
+              recentClientTurnsRef.current,
+              now
             )
           ) {
             return;
@@ -329,6 +345,8 @@ export function useSystemAudio() {
     let stopUnlisten: (() => void) | undefined;
     let errorUnlisten: (() => void) | undefined;
     let discardedUnlisten: (() => void) | undefined;
+    let sysAudioErrUnlisten: (() => void) | undefined;
+    let sysAudioStopUnlisten: (() => void) | undefined;
 
     const setupContinuousListeners = async () => {
       try {
@@ -366,6 +384,20 @@ export function useSystemAudio() {
           console.log("Speech discarded:", reason);
           // Don't show error - this is expected behavior
         });
+
+        // Hardware disconnect / unrecoverable stream error
+        sysAudioErrUnlisten = await listen("system-audio-error", (event) => {
+          const msg = event.payload as string;
+          setError(msg || "System audio disconnected");
+          setCapturing(false);
+          setIsProcessing(false);
+          setIsPopoverOpen(true);
+        });
+
+        sysAudioStopUnlisten = await listen("system-audio-stopped", () => {
+          setCapturing(false);
+          setIsProcessing(false);
+        });
       } catch (err) {
         console.error("Failed to setup continuous recording listeners:", err);
       }
@@ -379,6 +411,8 @@ export function useSystemAudio() {
       if (stopUnlisten) stopUnlisten();
       if (errorUnlisten) errorUnlisten();
       if (discardedUnlisten) discardedUnlisten();
+      if (sysAudioErrUnlisten) sysAudioErrUnlisten();
+      if (sysAudioStopUnlisten) sysAudioStopUnlisten();
     };
   }, []);
 
@@ -418,18 +452,22 @@ export function useSystemAudio() {
 
             setIsProcessing(true);
 
-            // Add timeout wrapper for STT request (30 seconds)
+            // Add timeout wrapper + AbortController for STT request (30 seconds)
+            const sttAbortController = new AbortController();
+            let sttTimeoutId: NodeJS.Timeout | undefined;
+
             const sttPromise = fetchSTT({
               provider: providerConfig,
               selectedProvider: selectedSttProvider,
               audio: audioBlob,
+              signal: sttAbortController.signal,
             });
 
             const timeoutPromise = new Promise<string>((_, reject) => {
-              setTimeout(
-                () => reject(new Error("Speech transcription timed out (30s)")),
-                30000
-              );
+              sttTimeoutId = setTimeout(() => {
+                sttAbortController.abort();
+                reject(new Error("Speech transcription timed out (30s)"));
+              }, 30000);
             });
 
             try {
@@ -440,10 +478,22 @@ export function useSystemAudio() {
 
               const cleanedClient = transcription.trim();
               if (cleanedClient.length >= 10) {
-                lastClientUtteranceRef.current = {
-                  text: cleanedClient,
-                  timestamp: Date.now(),
-                };
+                const now = Date.now();
+                recentClientTurnsRef.current = [
+                  ...recentClientTurnsRef.current.filter(
+                    (t) => now - t.timestamp <= 8000
+                  ),
+                  { text: cleanedClient, timestamp: now },
+                ];
+
+                // Display [Client] transcript immediately in the UI
+                const immediateCombined = [
+                  ...pendingClientChunksRef.current,
+                  cleanedClient,
+                ].join(" ");
+                setLastTranscription(formatSpeakerTurn("client", immediateCombined));
+                setError("");
+
                 pendingClientChunksRef.current.push(cleanedClient);
 
                 if (clientMergeTimerRef.current) {
@@ -453,7 +503,7 @@ export function useSystemAudio() {
                 clientMergeTimerRef.current = setTimeout(() => {
                   const chunks = pendingClientChunksRef.current.splice(0);
                   clientMergeTimerRef.current = null;
-                  if (chunks.length === 0 || !capturingRef.current) return;
+                  if (chunks.length === 0) return;
 
                   const mergedClientText = chunks.join(" ");
                   const attributedClientText = formatSpeakerTurn(
@@ -483,7 +533,7 @@ export function useSystemAudio() {
                     previousMessages,
                     { source: "client" }
                   );
-                }, 1800);
+                }, 500);
               } else {
                 setError("");
               }
@@ -491,6 +541,10 @@ export function useSystemAudio() {
               console.error("STT Error:", sttError);
               setError(sttError.message || "Failed to transcribe audio");
               setIsPopoverOpen(true);
+            } finally {
+              if (sttTimeoutId) {
+                clearTimeout(sttTimeoutId);
+              }
             }
           } catch (err) {
             setError("Failed to process speech");
@@ -551,6 +605,9 @@ export function useSystemAudio() {
   );
 
   const updatePreCallContext = useCallback((next: PreCallContext) => {
+    if (next.callMode !== preCallContextRef.current.callMode) {
+      setSalesHudState(createInitialHudState());
+    }
     setPreCallContext(next);
     preCallContextRef.current = next;
     try {
@@ -688,7 +745,9 @@ export function useSystemAudio() {
         abortControllerRef.current.abort();
       }
 
-      abortControllerRef.current = new AbortController();
+      const requestId = ++activeRequestIdRef.current;
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
 
       try {
         setIsAIProcessing(true);
@@ -701,6 +760,8 @@ export function useSystemAudio() {
           (options?.parseHud ?? true) && preCallContextRef.current.enabled;
 
         const usePluelyAPI = await shouldUsePluelyAPI();
+        if (activeRequestIdRef.current !== requestId) return;
+
         if (!selectedAIProvider.provider && !usePluelyAPI) {
           setError("No AI provider selected.");
           return;
@@ -722,8 +783,11 @@ export function useSystemAudio() {
             history: previousMessages,
             userMessage: transcription,
             imagesBase64: [],
+            signal: controller.signal,
             maxTokens: (options?.parseHud ?? true) ? 220 : undefined,
+            skipResponseSettings: true,
           })) {
+            if (activeRequestIdRef.current !== requestId) return;
             fullResponse += chunk;
             if (shouldParseHud) {
               const parsed = extractHudFromStream(fullResponse);
@@ -738,8 +802,12 @@ export function useSystemAudio() {
             }
           }
         } catch (aiError: any) {
+          if (activeRequestIdRef.current !== requestId) return;
           setError(aiError.message || "Failed to get AI response");
+          return;
         }
+
+        if (activeRequestIdRef.current !== requestId) return;
 
         const responseToStore = shouldParseHud
           ? latestCleanResponse || fullResponse
@@ -771,9 +839,13 @@ export function useSystemAudio() {
           }));
         }
       } catch (err) {
-        setError("Failed to get AI response");
+        if (activeRequestIdRef.current === requestId) {
+          setError("Failed to get AI response");
+        }
       } finally {
-        setIsAIProcessing(false);
+        if (activeRequestIdRef.current === requestId) {
+          setIsAIProcessing(false);
+        }
         // No auto-restart - user manually controls when to start next recording
       }
     },
@@ -804,9 +876,12 @@ export function useSystemAudio() {
       .filter(Boolean)
       .join("\n");
 
+    const summaryBase = getPostCallSummaryPrompt(
+      preCall.callMode ?? "universal"
+    );
     const summarySystemPrompt = preCallDetails
-      ? `${POST_CALL_SUMMARY_PROMPT}\n\nPRE-CALL CONTEXT:\n${preCallDetails}`
-      : POST_CALL_SUMMARY_PROMPT;
+      ? `${summaryBase}\n\nPRE-CALL CONTEXT:\n${preCallDetails}`
+      : summaryBase;
 
     setIsPopoverOpen(true);
     await processWithAI(
@@ -821,7 +896,15 @@ export function useSystemAudio() {
     try {
       setError("");
 
-      const hasAccess = await invoke<boolean>("check_system_audio_access");
+      const deviceId =
+        selectedAudioDevices.output.id &&
+        selectedAudioDevices.output.id !== "default"
+          ? selectedAudioDevices.output.id
+          : null;
+
+      const hasAccess = await invoke<boolean>("check_system_audio_access", {
+        deviceId,
+      });
       if (!hasAccess) {
         setSetupRequired(true);
         setIsPopoverOpen(true);
@@ -830,7 +913,7 @@ export function useSystemAudio() {
 
       const isContinuous = !vadConfig.enabled;
 
-      // Set up conversation
+      // Set up conversation and reset Sales HUD for the new session
       const conversationId = generateConversationId("sysaudio");
       setConversation({
         id: conversationId,
@@ -839,33 +922,34 @@ export function useSystemAudio() {
         createdAt: 0,
         updatedAt: 0,
       });
-
-      setCapturing(true);
-      setIsPopoverOpen(true);
-      setIsContinuousMode(isContinuous);
-      setRecordingProgress(0);
+      setSalesHudState(createInitialHudState());
+      recentClientTurnsRef.current = [];
+      pendingClientChunksRef.current = [];
 
       // If continuous mode
       if (isContinuous) {
+        setCapturing(true);
+        setIsPopoverOpen(true);
+        setIsContinuousMode(true);
+        setRecordingProgress(0);
         setIsRecordingInContinuousMode(false);
         return;
       }
 
-      // VAD mode: Start recording immediately
-      // Stop any existing capture
+      // VAD mode: Stop any existing capture, start new capture, and only then mark capturing=true
       await invoke<string>("stop_system_audio_capture");
 
-      const deviceId =
-        selectedAudioDevices.output.id !== "default"
-          ? selectedAudioDevices.output.id
-          : null;
-
-      // Start capture with VAD config
       await invoke<string>("start_system_audio_capture", {
         vadConfig: vadConfig,
         deviceId: deviceId,
       });
+
+      setCapturing(true);
+      setIsPopoverOpen(true);
+      setIsContinuousMode(false);
+      setRecordingProgress(0);
     } catch (err) {
+      setCapturing(false);
       const errorMessage = err instanceof Error ? err.message : String(err);
       setError(errorMessage);
       setIsPopoverOpen(true);
@@ -874,33 +958,50 @@ export function useSystemAudio() {
 
   const stopCapture = useCallback(async () => {
     try {
+      // Stop the audio capture (Rust flushes remaining VAD buffer first)
+      await invoke<string>("stop_system_audio_capture");
+
+      // Flush any pending client chunks without discarding final speech
       if (clientMergeTimerRef.current) {
         clearTimeout(clientMergeTimerRef.current);
         clientMergeTimerRef.current = null;
       }
-      pendingClientChunksRef.current = [];
-
-      // Abort any ongoing AI requests
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-        abortControllerRef.current = null;
+      const remainingChunks = pendingClientChunksRef.current.splice(0);
+      if (remainingChunks.length > 0) {
+        const mergedClientText = remainingChunks.join(" ");
+        const attributedClientText = formatSpeakerTurn(
+          "client",
+          mergedClientText
+        );
+        const basePrompt = useSystemPromptRef.current
+          ? systemPromptRef.current || DEFAULT_SYSTEM_PROMPT
+          : contextContentRef.current || DEFAULT_SYSTEM_PROMPT;
+        const effectiveSystemPrompt = buildSalesCoPilotPrompt(
+          basePrompt,
+          preCallContextRef.current
+        );
+        const previousMessages = conversationMessagesRef.current.map((msg) => ({
+          role: msg.role,
+          content: msg.content,
+        }));
+        await processWithAIRef.current?.(
+          attributedClientText,
+          effectiveSystemPrompt,
+          previousMessages,
+          { source: "client" }
+        );
       }
 
-      // Stop the audio capture
-      await invoke<string>("stop_system_audio_capture");
-
-      // Reset ALL states
+      // Reset capture UI flags (preserve conversation messages & allow autosave)
       setCapturing(false);
       setIsProcessing(false);
-      setIsAIProcessing(false);
       setIsContinuousMode(false);
       setIsRecordingInContinuousMode(false);
       setRecordingProgress(0);
-      setLastTranscription("");
-      setLastAIResponse("");
       setError("");
       setIsPopoverOpen(false);
     } catch (err) {
+      setCapturing(false);
       const errorMessage = err instanceof Error ? err.message : String(err);
       setError(`Failed to stop capture: ${errorMessage}`);
       console.error("Stop capture error:", err);
@@ -990,6 +1091,36 @@ export function useSystemAudio() {
     };
   }, []);
 
+  const runSerializedSave = useCallback(async (convToSave: ChatConversation) => {
+    if (
+      !convToSave.id ||
+      convToSave.updatedAt === 0 ||
+      convToSave.messages.length === 0
+    ) {
+      return;
+    }
+
+    if (isSavingRef.current) {
+      pendingSaveRef.current = convToSave;
+      return;
+    }
+
+    let next: ChatConversation | null = convToSave;
+    isSavingRef.current = true;
+    try {
+      while (next) {
+        const current = next;
+        pendingSaveRef.current = null;
+        await saveConversation(current);
+        next = pendingSaveRef.current;
+      }
+    } catch (error) {
+      console.error("Failed to save system audio conversation:", error);
+    } finally {
+      isSavingRef.current = false;
+    }
+  }, []);
+
   // Debounced save to prevent race conditions and improve performance
   useEffect(() => {
     // Clear any pending save
@@ -1007,20 +1138,8 @@ export function useSystemAudio() {
     }
 
     // Debounce saves (only save 500ms after last change)
-    saveTimeoutRef.current = setTimeout(async () => {
-      // Don't save if already saving (prevent concurrent saves)
-      if (isSavingRef.current) {
-        return;
-      }
-
-      try {
-        isSavingRef.current = true;
-        await saveConversation(conversation);
-      } catch (error) {
-        console.error("Failed to save system audio conversation:", error);
-      } finally {
-        isSavingRef.current = false;
-      }
+    saveTimeoutRef.current = setTimeout(() => {
+      void runSerializedSave(conversation);
     }, CONVERSATION_SAVE_DEBOUNCE_MS);
 
     // Cleanup on unmount or dependency change
@@ -1030,19 +1149,24 @@ export function useSystemAudio() {
       }
     };
   }, [
-    conversation.messages.length,
-    conversation.title,
-    conversation.id,
-    conversation.updatedAt,
+    conversation,
+    runSerializedSave,
   ]);
 
-  const startNewConversation = useCallback(() => {
+  const startNewConversation = useCallback(async () => {
+    if (saveTimeoutRef.current) {
+      clearTimeout(saveTimeoutRef.current);
+      saveTimeoutRef.current = null;
+    }
+    // Flush previous conversation to SQLite before clearing state
+    await runSerializedSave(conversationRef.current);
+
     if (clientMergeTimerRef.current) {
       clearTimeout(clientMergeTimerRef.current);
       clientMergeTimerRef.current = null;
     }
     pendingClientChunksRef.current = [];
-    lastClientUtteranceRef.current = { text: "", timestamp: 0 };
+    recentClientTurnsRef.current = [];
     setConversation({
       id: generateConversationId("sysaudio"),
       title: "",
@@ -1059,7 +1183,7 @@ export function useSystemAudio() {
     setIsPopoverOpen(false);
     setUseSystemPrompt(true);
     setSalesHudState(createInitialHudState());
-  }, []);
+  }, [runSerializedSave]);
 
   // Update VAD configuration
   const updateVadConfiguration = useCallback(async (config: VadConfig) => {

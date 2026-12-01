@@ -41,7 +41,7 @@ export const DEFAULT_PRE_CALL_CONTEXT: PreCallContext = {
   clientNameCompany: "",
   clientPainPoints: "",
   callObjective: "",
-  enabled: false,
+  enabled: true,
 };
 
 export const DEFAULT_SALES_HUD_STATE: SalesHudState = {

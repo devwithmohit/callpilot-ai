@@ -41,8 +41,7 @@ export const SPEECH_TO_TEXT_PROVIDERS = [
       -d '{
         "config": {
           "encoding": "LINEAR16", 
-          "sampleRateHertz": 16000,
-          "languageCode": "en-US"
+          "sampleRateHertz": 16000
         },
         "audio": {
           "content": "{{AUDIO}}"
@@ -64,7 +63,7 @@ export const SPEECH_TO_TEXT_PROVIDERS = [
   {
     id: "azure-stt",
     name: "Azure Speech-to-Text",
-    curl: `curl -X POST "https://{{REGION}}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=en-US" \\
+    curl: `curl -X POST "https://{{REGION}}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1" \\
       -H "Ocp-Apim-Subscription-Key: {{API_KEY}}" \\
       -H "Content-Type: audio/wav" \\
       --data-binary {{AUDIO}}`,
@@ -77,7 +76,7 @@ export const SPEECH_TO_TEXT_PROVIDERS = [
     curl: `curl -X POST "https://asr.api.speechmatics.com/v2/jobs" \\
       -H "Authorization: Bearer {{API_KEY}}" \\
       -F "data_file={{AUDIO}}" \\
-      -F 'config={"type": "transcription", "transcription_config": {"language": "en"}}'`,
+      -F 'config={"type": "transcription", "transcription_config": {"language": "auto"}}'`,
     responseContentPath: "job.id",
     streaming: false,
   },
