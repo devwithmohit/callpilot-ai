@@ -1,4 +1,11 @@
+export type CallMode =
+  | "universal"
+  | "b2b_sales"
+  | "job_interview"
+  | "client_discovery";
+
 export interface PreCallContext {
+  callMode?: CallMode;
   serviceOffer: string;
   pricingRange: string;
   clientNameCompany: string;
@@ -28,6 +35,7 @@ export interface SalesHudState {
 }
 
 export const DEFAULT_PRE_CALL_CONTEXT: PreCallContext = {
+  callMode: "universal",
   serviceOffer: "",
   pricingRange: "",
   clientNameCompany: "",

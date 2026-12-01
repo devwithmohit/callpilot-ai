@@ -1,4 +1,15 @@
-import type { PreCallContext } from "./types.ts";
+import type { CallMode, PreCallContext } from "./types.ts";
+
+const CALL_MODE_INSTRUCTIONS: Record<CallMode, string> = {
+  universal:
+    "Mode: Universal (Auto-Detect). Dynamically adapt to sales, interview, or client discovery based on the conversation.",
+  b2b_sales:
+    "Mode: B2B Sales. Uncover pain, budget, decision maker, and timeline; handle objections and drive concrete next steps.",
+  job_interview:
+    "Mode: Job Interview. Frame crisp, confident first-person answers highlighting ownership, metrics, and STAR impact.",
+  client_discovery:
+    "Mode: Client Discovery. Diagnose root bottlenecks, scope requirements, and clarify success metrics before proposing solutions.",
+};
 
 export function buildSalesCoPilotPrompt(
   baseSystemPrompt: string,
@@ -8,6 +19,7 @@ export function buildSalesCoPilotPrompt(
     return baseSystemPrompt;
   }
 
+  const mode: CallMode = preCall.callMode ?? "universal";
   const contextLines: string[] = [];
   if (preCall.serviceOffer.trim()) {
     contextLines.push(`- Service / Offer: ${preCall.serviceOffer.trim()}`);
@@ -34,10 +46,11 @@ export function buildSalesCoPilotPrompt(
       ? `\n\nPRE-CALL RESEARCH & CONTEXT:\n${contextLines.join("\n")}`
       : "";
 
-  return `${baseSystemPrompt ? `${baseSystemPrompt}\n\n` : ""}ROLE: You are a real-time, teleprompter-safe B2B sales discovery call co-pilot.
+  return `${baseSystemPrompt ? `${baseSystemPrompt}\n\n` : ""}ROLE: You are a real-time, teleprompter-safe Universal Call Co-Pilot.
+${CALL_MODE_INSTRUCTIONS[mode]}
 
 COACHING RULES:
-- Give MAX 2–3 ultra-short bullet cues (4–8 words each). Never write paragraphs or long scripts.
+- Give 2 natural, ready-to-speak first-person lines (\`- Say: "..."\`, max 12 words each). Never write paragraphs or long scripts.
 - Track the 4 call phases:
   1: Warm Rapport & Agenda
   2: Diagnostic Discovery (DO NOT pitch features in Phase 2; probe pain, impact, budget, decision maker, timeline)
@@ -47,7 +60,7 @@ COACHING RULES:
 - Pin up to 6 exact client pain/domain phrases in keywords for mirroring.
 
 MANDATORY OUTPUT FORMAT:
-1. Output ONLY 2 ultra-short markdown bullet cues FIRST (max 6–8 words per bullet, zero preamble).
+1. Output ONLY 2 ready-to-speak first-person \`- Say: "..."\` bullets FIRST (max 12 words per bullet, zero preamble).
 2. At the VERY END of your response, on a new line, output a single-line JSON block wrapped in <hud>{...}</hud> with these exact keys:
 <hud>{"phase":1|2|3|4,"phaseLabel":"string","checklist":{"problem":boolean,"budget":boolean,"decisionMaker":boolean,"timeline":boolean},"keywords":["string"],"closingSignal":"continue"|"push_close"|"wrap_up","signalReason":"string"}</hud>${preCallSection}`;
 }
@@ -76,6 +89,42 @@ export interface TranscriptMessageLike {
   role: "user" | "assistant" | "system";
   source?: SpeakerSource;
   content: string;
+}
+
+export function isAcousticEcho(
+  micText: string,
+  recentClientText: string,
+  elapsedMs: number,
+  windowMs = 5000,
+  threshold = 0.65
+): boolean {
+  if (!recentClientText || elapsedMs < 0 || elapsedMs > windowMs) {
+    return false;
+  }
+
+  const normalize = (text: string): string[] =>
+    text
+      .toLowerCase()
+      .replace(/\[(?:client|you)\]:/gi, "")
+      .replace(/[^\p{L}\p{N}\s]/gu, " ")
+      .split(/\s+/)
+      .filter(Boolean);
+
+  const micWords = normalize(micText);
+  const clientWords = new Set(normalize(recentClientText));
+
+  if (micWords.length === 0 || clientWords.size === 0) {
+    return false;
+  }
+
+  let matched = 0;
+  for (const word of micWords) {
+    if (clientWords.has(word)) {
+      matched += 1;
+    }
+  }
+
+  return matched / micWords.length >= threshold;
 }
 
 export function formatTranscriptForSummary(

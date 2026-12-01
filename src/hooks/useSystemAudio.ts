@@ -33,6 +33,7 @@ import {
   createInitialHudState,
   formatSpeakerTurn,
   formatTranscriptForSummary,
+  isAcousticEcho,
 } from "@/lib/sales-hud";
 
 // VAD Configuration interface matching Rust
@@ -54,11 +55,11 @@ const DEFAULT_VAD_CONFIG: VadConfig = {
   hop_size: 1024,
   sensitivity_rms: 0.012, // Much less sensitive - only real speech
   peak_threshold: 0.035, // Higher threshold - filters clicks/noise
-  silence_chunks: 20, // ~420ms of required silence
+  silence_chunks: 34, // ~720ms natural pause
   min_speech_chunks: 7, // ~0.16s - captures short answers
   pre_speech_chunks: 12, // ~0.27s - enough to catch word start
   noise_gate_threshold: 0.003, // Stronger noise filtering
-  max_recording_duration_secs: 8, // 8s cap for fast live transcription
+  max_recording_duration_secs: 12, // 12s cap so full sentences finish cleanly
 };
 
 // Chat message interface (reusing from useCompletion)
@@ -156,6 +157,38 @@ export function useSystemAudio() {
     allSttProvidersRef.current = allSttProviders;
   }, [allSttProviders]);
 
+  const lastClientUtteranceRef = useRef<{ text: string; timestamp: number }>({
+    text: "",
+    timestamp: 0,
+  });
+  const pendingClientChunksRef = useRef<string[]>([]);
+  const clientMergeTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const useSystemPromptRef = useRef(useSystemPrompt);
+  useEffect(() => {
+    useSystemPromptRef.current = useSystemPrompt;
+  }, [useSystemPrompt]);
+  const systemPromptRef = useRef(systemPrompt);
+  useEffect(() => {
+    systemPromptRef.current = systemPrompt;
+  }, [systemPrompt]);
+  const contextContentRef = useRef(contextContent);
+  useEffect(() => {
+    contextContentRef.current = contextContent;
+  }, [contextContent]);
+  const conversationMessagesRef = useRef(conversation.messages);
+  useEffect(() => {
+    conversationMessagesRef.current = conversation.messages;
+  }, [conversation.messages]);
+  const processWithAIRef = useRef<
+    | ((
+        transcription: string,
+        prompt: string,
+        previousMessages: Message[],
+        options?: { parseHud?: boolean; source?: MessageSource }
+      ) => Promise<void>)
+    | null
+  >(null);
+
   const micAudioConstraints: MediaTrackConstraints =
     selectedAudioDevices.input.id && selectedAudioDevices.input.id !== "default"
       ? { deviceId: { exact: selectedAudioDevices.input.id } }
@@ -191,8 +224,20 @@ export function useSystemAudio() {
           audio: audioBlob,
         });
 
-        if (transcription && transcription.trim() && capturingRef.current) {
-          const attributed = formatSpeakerTurn("user", transcription);
+        if (transcription && transcription.trim().length >= 10 && capturingRef.current) {
+          const cleanedMic = transcription.trim();
+          const lastClient = lastClientUtteranceRef.current;
+          if (
+            isAcousticEcho(
+              cleanedMic,
+              lastClient.text,
+              Date.now() - lastClient.timestamp
+            )
+          ) {
+            return;
+          }
+
+          const attributed = formatSpeakerTurn("user", cleanedMic);
           const timestamp = Date.now();
           setConversation((prev) => ({
             ...prev,
@@ -393,34 +438,54 @@ export function useSystemAudio() {
                 timeoutPromise,
               ]);
 
-              if (transcription.trim()) {
-                const attributedClientText = formatSpeakerTurn(
-                  "client",
-                  transcription
-                );
-                setLastTranscription(attributedClientText);
-                setError("");
+              const cleanedClient = transcription.trim();
+              if (cleanedClient.length >= 10) {
+                lastClientUtteranceRef.current = {
+                  text: cleanedClient,
+                  timestamp: Date.now(),
+                };
+                pendingClientChunksRef.current.push(cleanedClient);
 
-                const basePrompt = useSystemPrompt
-                  ? systemPrompt || DEFAULT_SYSTEM_PROMPT
-                  : contextContent || DEFAULT_SYSTEM_PROMPT;
-                const effectiveSystemPrompt = buildSalesCoPilotPrompt(
-                  basePrompt,
-                  preCallContextRef.current
-                );
+                if (clientMergeTimerRef.current) {
+                  clearTimeout(clientMergeTimerRef.current);
+                }
 
-                const previousMessages = conversation.messages.map((msg) => {
-                  return { role: msg.role, content: msg.content };
-                });
+                clientMergeTimerRef.current = setTimeout(() => {
+                  const chunks = pendingClientChunksRef.current.splice(0);
+                  clientMergeTimerRef.current = null;
+                  if (chunks.length === 0 || !capturingRef.current) return;
 
-                await processWithAI(
-                  attributedClientText,
-                  effectiveSystemPrompt,
-                  previousMessages,
-                  { source: "client" }
-                );
+                  const mergedClientText = chunks.join(" ");
+                  const attributedClientText = formatSpeakerTurn(
+                    "client",
+                    mergedClientText
+                  );
+                  setLastTranscription(attributedClientText);
+                  setError("");
+
+                  const basePrompt = useSystemPromptRef.current
+                    ? systemPromptRef.current || DEFAULT_SYSTEM_PROMPT
+                    : contextContentRef.current || DEFAULT_SYSTEM_PROMPT;
+                  const effectiveSystemPrompt = buildSalesCoPilotPrompt(
+                    basePrompt,
+                    preCallContextRef.current
+                  );
+
+                  const previousMessages =
+                    conversationMessagesRef.current.map((msg) => ({
+                      role: msg.role,
+                      content: msg.content,
+                    }));
+
+                  processWithAIRef.current?.(
+                    attributedClientText,
+                    effectiveSystemPrompt,
+                    previousMessages,
+                    { source: "client" }
+                  );
+                }, 1800);
               } else {
-                setError("Received empty transcription");
+                setError("");
               }
             } catch (sttError: any) {
               console.error("STT Error:", sttError);
@@ -715,6 +780,10 @@ export function useSystemAudio() {
     [selectedAIProvider, allAiProviders, conversation.messages]
   );
 
+  useEffect(() => {
+    processWithAIRef.current = processWithAI;
+  }, [processWithAI]);
+
   const generatePostCallSummary = useCallback(async () => {
     if (conversation.messages.length === 0) {
       setError("No call transcript available to summarize.");
@@ -805,6 +874,12 @@ export function useSystemAudio() {
 
   const stopCapture = useCallback(async () => {
     try {
+      if (clientMergeTimerRef.current) {
+        clearTimeout(clientMergeTimerRef.current);
+        clientMergeTimerRef.current = null;
+      }
+      pendingClientChunksRef.current = [];
+
       // Abort any ongoing AI requests
       if (abortControllerRef.current) {
         abortControllerRef.current.abort();
@@ -962,6 +1037,12 @@ export function useSystemAudio() {
   ]);
 
   const startNewConversation = useCallback(() => {
+    if (clientMergeTimerRef.current) {
+      clearTimeout(clientMergeTimerRef.current);
+      clientMergeTimerRef.current = null;
+    }
+    pendingClientChunksRef.current = [];
+    lastClientUtteranceRef.current = { text: "", timestamp: 0 };
     setConversation({
       id: generateConversationId("sysaudio"),
       title: "",

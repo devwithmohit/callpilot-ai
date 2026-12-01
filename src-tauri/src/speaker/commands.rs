@@ -35,11 +35,11 @@ impl Default for VadConfig {
             hop_size: 1024,
             sensitivity_rms: 0.012, // Much less sensitive - only real speech
             peak_threshold: 0.035,  // Higher threshold - filters clicks/noise
-            silence_chunks: 20,     // ~420ms of silence before stopping
+            silence_chunks: 34,     // ~720ms natural pause before stopping
             min_speech_chunks: 7,   // ~0.16s - captures short answers
             pre_speech_chunks: 12,  // ~0.27s - enough to catch word start
             noise_gate_threshold: 0.003, // Stronger noise filtering
-            max_recording_duration_secs: 8, // 8s cap for fast live transcription
+            max_recording_duration_secs: 12, // 12s cap so full sentences finish cleanly
         }
     }
 }
@@ -149,7 +149,7 @@ async fn run_vad_capture(
     let mut in_speech = false;
     let mut silence_chunks = 0;
     let mut speech_chunks = 0;
-    let max_samples = sr as usize * config.max_recording_duration_secs.min(8).max(1) as usize; // 8s safety cap per live utterance
+    let max_samples = sr as usize * config.max_recording_duration_secs.min(12).max(1) as usize; // 12s safety cap per live utterance
 
     while let Some(sample) = stream.next().await {
         buffer.push_back(sample);

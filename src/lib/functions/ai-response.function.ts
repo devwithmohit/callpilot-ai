@@ -13,7 +13,32 @@ import curl2Json from "@bany/curl-to-json";
 import { shouldUsePluelyAPI } from "./pluely.api";
 import { CHUNK_POLL_INTERVAL_MS } from "../chat-constants";
 import { getResponseSettings, RESPONSE_LENGTHS, LANGUAGES } from "@/lib";
-import { MARKDOWN_FORMATTING_INSTRUCTIONS } from "@/config/constants";
+import { MARKDOWN_FORMATTING_INSTRUCTIONS, STORAGE_KEYS } from "@/config/constants";
+import { safeLocalStorage } from "../storage";
+
+const FALLBACK_STATUS_CODES = new Set([404, 429, 503]);
+
+function extractGroqKeyFromStorageKey(storageKey: string): string | null {
+  try {
+    const raw = safeLocalStorage.getItem(storageKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const providerId = String(parsed?.provider || "").toLowerCase();
+    if (!providerId.includes("groq")) return null;
+    const vars = parsed?.variables || {};
+    const key = vars.api_key || vars.API_KEY || vars.groq_api_key;
+    return typeof key === "string" && key.trim() ? key.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveGroqFallbackKey(): string | null {
+  return (
+    extractGroqKeyFromStorageKey(STORAGE_KEYS.SELECTED_AI_PROVIDER) ||
+    extractGroqKeyFromStorageKey(STORAGE_KEYS.SELECTED_STT_PROVIDER)
+  );
+}
 
 function buildEnhancedSystemPrompt(baseSystemPrompt?: string): string {
   const responseSettings = getResponseSettings();
@@ -300,15 +325,25 @@ export async function* fetchAIResponse(params: {
     }
 
     const fetchFunction = url?.includes("http") ? fetch : tauriFetch;
+    const requestInit: RequestInit = {
+      method: curlJson.method || "POST",
+      headers,
+      body: curlJson.method === "GET" ? undefined : JSON.stringify(bodyObj),
+      signal,
+    };
 
     let response;
     try {
-      response = await fetchFunction(url, {
-        method: curlJson.method || "POST",
-        headers,
-        body: curlJson.method === "GET" ? undefined : JSON.stringify(bodyObj),
-        signal,
-      });
+      response = await fetchFunction(url, requestInit);
+      if (
+        (response.status === 429 || response.status === 503) &&
+        !signal?.aborted
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        if (!signal?.aborted) {
+          response = await fetchFunction(url, requestInit);
+        }
+      }
     } catch (fetchError) {
       // Check if aborted
       if (
@@ -323,6 +358,52 @@ export async function* fetchAIResponse(params: {
       return;
     }
 
+    let activeStreaming = Boolean(provider?.streaming);
+    let activeContentPath = provider?.responseContentPath || "";
+
+    if (!response.ok && FALLBACK_STATUS_CODES.has(response.status) && provider.id !== "groq") {
+      const groqKey = resolveGroqFallbackKey();
+      if (groqKey) {
+        const fallbackMessages: Array<{ role: string; content: string }> = [];
+        if (enhancedSystemPrompt) {
+          fallbackMessages.push({ role: "system", content: enhancedSystemPrompt });
+        }
+        for (const msg of [...history].reverse()) {
+          if (typeof msg.content === "string") {
+            fallbackMessages.push({ role: msg.role, content: msg.content });
+          }
+        }
+        fallbackMessages.push({ role: "user", content: userMessage });
+
+        try {
+          const fallbackResp = await fetch(
+            "https://api.groq.com/openai/v1/chat/completions",
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${groqKey}`,
+              },
+              body: JSON.stringify({
+                model: "llama-3.1-8b-instant",
+                messages: fallbackMessages,
+                stream: true,
+                max_tokens: maxTokens ?? 220,
+              }),
+              signal,
+            }
+          );
+          if (fallbackResp.ok) {
+            response = fallbackResp;
+            activeStreaming = true;
+            activeContentPath = "choices[0].message.content";
+          }
+        } catch {
+          // Keep original error response if fallback fails
+        }
+      }
+    }
+
     if (!response.ok) {
       let errorText = "";
       try {
@@ -334,7 +415,7 @@ export async function* fetchAIResponse(params: {
       return;
     }
 
-    if (!provider?.streaming) {
+    if (!activeStreaming) {
       let json;
       try {
         json = await response.json();
@@ -344,8 +425,7 @@ export async function* fetchAIResponse(params: {
         }`;
         return;
       }
-      const content =
-        getByPath(json, provider?.responseContentPath || "") || "";
+      const content = getByPath(json, activeContentPath) || "";
       yield content;
       return;
     }
@@ -403,7 +483,7 @@ export async function* fetchAIResponse(params: {
             const parsed = JSON.parse(trimmed);
             const delta = getStreamingContent(
               parsed,
-              provider?.responseContentPath || ""
+              activeContentPath
             );
             if (delta) {
               yield delta;

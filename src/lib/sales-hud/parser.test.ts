@@ -9,6 +9,7 @@ import {
   buildSalesCoPilotPrompt,
   formatSpeakerTurn,
   formatTranscriptForSummary,
+  isAcousticEcho,
 } from "./prompt.ts";
 import { DEFAULT_PRE_CALL_CONTEXT } from "./types.ts";
 
@@ -135,6 +136,31 @@ test("buildSalesCoPilotPrompt injects context only when enabled", () => {
   assert.match(enabledPrompt, /\$5k-\$15k/);
   assert.match(enabledPrompt, /Acme Corp \(VP Ops\)/);
   assert.match(enabledPrompt, /<hud>\{/);
+  assert.match(enabledPrompt, /- Say:/);
+
+  const interviewPrompt = buildSalesCoPilotPrompt(base, {
+    ...DEFAULT_PRE_CALL_CONTEXT,
+    callMode: "job_interview",
+    enabled: true,
+  });
+  assert.match(interviewPrompt, /Job Interview/);
+  assert.match(interviewPrompt, /STAR/);
+});
+
+test("isAcousticEcho discards mic duplicates >= 65% within 5s and keeps distinct speech", () => {
+  const clientText = "We are spending twelve hours a week on manual CSV exports";
+  assert.equal(
+    isAcousticEcho("spending twelve hours a week on manual CSV", clientText, 1200),
+    true
+  );
+  assert.equal(
+    isAcousticEcho("spending twelve hours a week on manual CSV", clientText, 6200),
+    false
+  );
+  assert.equal(
+    isAcousticEcho("How many engineers maintain that pipeline?", clientText, 1000),
+    false
+  );
 });
 
 test("formatSpeakerTurn and formatTranscriptForSummary attribute [Client] and [You] turns", () => {

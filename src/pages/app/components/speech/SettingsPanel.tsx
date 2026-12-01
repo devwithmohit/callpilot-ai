@@ -22,7 +22,7 @@ import {
   ChevronUpIcon,
 } from "lucide-react";
 import { VadConfig } from "@/hooks/useSystemAudio";
-import { PreCallContext } from "@/lib/sales-hud";
+import { CallMode, PreCallContext } from "@/lib/sales-hud";
 import {
   PROMPT_TEMPLATES,
   getPromptTemplateById,
@@ -120,11 +120,11 @@ export const SettingsPanel = ({
       hop_size: 1024,
       sensitivity_rms: 0.012,
       peak_threshold: 0.035,
-      silence_chunks: 20,
+      silence_chunks: 34,
       min_speech_chunks: 7,
       pre_speech_chunks: 12,
       noise_gate_threshold: 0.003,
-      max_recording_duration_secs: 8,
+      max_recording_duration_secs: 12,
     };
     onUpdateVadConfig(defaultConfig);
   };
@@ -173,6 +173,37 @@ export const SettingsPanel = ({
 
             {preCallContext.enabled && (
               <div className="space-y-2">
+                <div className="space-y-1">
+                  <Label className="text-[10px] font-medium">Call Mode</Label>
+                  <Select
+                    value={preCallContext.callMode ?? "universal"}
+                    onValueChange={(value) =>
+                      setPreCallContext({
+                        ...preCallContext,
+                        callMode: value as CallMode,
+                      })
+                    }
+                  >
+                    <SelectTrigger className="w-full h-7 text-xs">
+                      <SelectValue placeholder="Select call mode" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="universal" className="text-xs">
+                        Universal (Auto-Detect)
+                      </SelectItem>
+                      <SelectItem value="b2b_sales" className="text-xs">
+                        B2B Sales
+                      </SelectItem>
+                      <SelectItem value="job_interview" className="text-xs">
+                        Job Interview
+                      </SelectItem>
+                      <SelectItem value="client_discovery" className="text-xs">
+                        Client Discovery
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
                 <div className="grid grid-cols-2 gap-2">
                   <div className="space-y-1">
                     <Label className="text-[10px] font-medium">
