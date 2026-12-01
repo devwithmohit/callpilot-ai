@@ -4,8 +4,32 @@ export type CallMode =
   | "job_interview"
   | "client_discovery";
 
+export type ResponseDepth = "auto" | "short" | "detailed";
+
+export interface MyPlaybook {
+  myServiceOffer: string;
+  hardScopeLimits: string;
+  proofPoints: string;
+}
+
+export interface ClientMemoryRecord {
+  id: string;
+  clientName: string;
+  clientCompany: string;
+  whyWeReachedOut: string;
+  clientPainPoints: string;
+  callGoal: string;
+  clientExecutionNotes: string;
+  updatedAt: number;
+}
+
 export interface PreCallContext {
   callMode?: CallMode;
+  responseDepth?: ResponseDepth;
+  playbook?: MyPlaybook;
+  activeClientId?: string;
+  whyWeReachedOut?: string;
+  clientExecutionNotes?: string;
   serviceOffer: string;
   pricingRange: string;
   clientNameCompany: string;
@@ -34,8 +58,19 @@ export interface SalesHudState {
   signalReason: string;
 }
 
+export const DEFAULT_MY_PLAYBOOK: MyPlaybook = {
+  myServiceOffer: "",
+  hardScopeLimits: "",
+  proofPoints: "",
+};
+
 export const DEFAULT_PRE_CALL_CONTEXT: PreCallContext = {
   callMode: "universal",
+  responseDepth: "auto",
+  playbook: { ...DEFAULT_MY_PLAYBOOK },
+  activeClientId: "",
+  whyWeReachedOut: "",
+  clientExecutionNotes: "",
   serviceOffer: "",
   pricingRange: "",
   clientNameCompany: "",
@@ -59,3 +94,4 @@ export const DEFAULT_SALES_HUD_STATE: SalesHudState = {
 };
 
 export const SALES_PRECALL_STORAGE_KEY = "pluely_sales_precall_context";
+export const MY_PLAYBOOK_STORAGE_KEY = "pluely_my_playbook";

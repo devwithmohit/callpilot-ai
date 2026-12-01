@@ -1,4 +1,4 @@
-import type { CallMode, PreCallContext } from "./types.ts";
+import type { CallMode, PreCallContext, ResponseDepth } from "./types.ts";
 
 const CALL_MODE_INSTRUCTIONS: Record<CallMode, string> = {
   universal:
@@ -11,6 +11,27 @@ const CALL_MODE_INSTRUCTIONS: Record<CallMode, string> = {
     "Mode: Client Discovery. Diagnose root bottlenecks, scope requirements, and clarify success metrics before proposing solutions.",
 };
 
+function getDepthInstructions(
+  mode: CallMode,
+  depth: ResponseDepth
+): string {
+  if (depth === "detailed" || (depth === "auto" && mode === "job_interview")) {
+    return `ANSWER DEPTH (Detailed / Technical):
+- Output a 1-line \`- Say: "..."\` opener (immediate confident hook).
+- Follow with 3–4 crisp, structured talking points (STAR or step-by-step technical explanation) grounded in the user's Playbook/background.`;
+  }
+
+  if (depth === "short") {
+    return `ANSWER DEPTH (Short Cues):
+- Output 1 refined \`- Say: "..."\` line (tailored to Playbook & Scope Limits, max 12 words).
+- Output 1 sharp \`- Ask: "..."\` follow-up question targeting the highest-priority missing qualification item.`;
+  }
+
+  return `ANSWER DEPTH (Auto Smart):
+- For deep technical, architecture, or behavioral questions: output a 1-line \`- Say: "..."\` opener + 3–4 crisp structured talking points (STAR or step-by-step).
+- For fast sales/discovery turns: output 1 refined \`- Say: "..."\` line (respecting Scope Limits) + 1 sharp \`- Ask: "..."\` follow-up question targeting the highest-priority missing qualification item.`;
+}
+
 export function buildSalesCoPilotPrompt(
   baseSystemPrompt: string,
   preCall: PreCallContext
@@ -20,49 +41,72 @@ export function buildSalesCoPilotPrompt(
   }
 
   const mode: CallMode = preCall.callMode ?? "universal";
-  const contextLines: string[] = [];
-  if (preCall.serviceOffer.trim()) {
-    contextLines.push(`- Service / Offer: ${preCall.serviceOffer.trim()}`);
+  const depth: ResponseDepth = preCall.responseDepth ?? "auto";
+  const playbook = preCall.playbook;
+
+  const playbookLines: string[] = [];
+  const offerText = playbook?.myServiceOffer?.trim() || preCall.serviceOffer.trim();
+  if (offerText) {
+    playbookLines.push(`- Service / Offer & Pricing: ${offerText}${preCall.pricingRange.trim() ? ` (${preCall.pricingRange.trim()})` : ""}`);
+  } else if (preCall.pricingRange.trim()) {
+    playbookLines.push(`- Pricing Range: ${preCall.pricingRange.trim()}`);
   }
-  if (preCall.pricingRange.trim()) {
-    contextLines.push(`- Pricing Range: ${preCall.pricingRange.trim()}`);
+  if (playbook?.hardScopeLimits?.trim()) {
+    playbookLines.push(`- HARD SCOPE LIMITS (NEVER promise outside this): ${playbook.hardScopeLimits.trim()}`);
   }
-  if (preCall.clientNameCompany.trim()) {
-    contextLines.push(
-      `- Client & Company: ${preCall.clientNameCompany.trim()}`
-    );
-  }
-  if (preCall.clientPainPoints.trim()) {
-    contextLines.push(
-      `- Researched Pain Points: ${preCall.clientPainPoints.trim()}`
-    );
-  }
-  if (preCall.callObjective.trim()) {
-    contextLines.push(`- Call Objective: ${preCall.callObjective.trim()}`);
+  if (playbook?.proofPoints?.trim()) {
+    playbookLines.push(`- Proof Points / Case Studies: ${playbook.proofPoints.trim()}`);
   }
 
-  const preCallSection =
-    contextLines.length > 0
-      ? `\n\nPRE-CALL RESEARCH & CONTEXT:\n${contextLines.join("\n")}`
+  const clientLines: string[] = [];
+  if (preCall.clientNameCompany.trim()) {
+    clientLines.push(`- Client & Company: ${preCall.clientNameCompany.trim()}`);
+  }
+  if (preCall.whyWeReachedOut?.trim()) {
+    clientLines.push(`- Why We Reached Out / Outreach Hook: ${preCall.whyWeReachedOut.trim()}`);
+  }
+  if (preCall.clientPainPoints.trim()) {
+    clientLines.push(`- Researched Pain Points: ${preCall.clientPainPoints.trim()}`);
+  }
+  if (preCall.callObjective.trim()) {
+    clientLines.push(`- Call Goal: ${preCall.callObjective.trim()}`);
+  }
+  if (preCall.clientExecutionNotes?.trim()) {
+    clientLines.push(`- Prior Execution Notes (follow-up memory): ${preCall.clientExecutionNotes.trim()}`);
+  }
+
+  const playbookSection =
+    playbookLines.length > 0
+      ? `\n\nLAYER 1 — MY PLAYBOOK & SCOPE BOUNDARIES:\n${playbookLines.join("\n")}`
+      : "";
+
+  const clientSection =
+    clientLines.length > 0
+      ? `\n\nLAYER 2 — CLIENT & EXECUTION MEMORY:\n${clientLines.join("\n")}`
       : "";
 
   return `${baseSystemPrompt ? `${baseSystemPrompt}\n\n` : ""}ROLE: You are a real-time, teleprompter-safe Universal Call Co-Pilot.
 ${CALL_MODE_INSTRUCTIONS[mode]}
 
-COACHING RULES:
-- Give 2 natural, ready-to-speak first-person lines (\`- Say: "..."\`, max 12 words each). Never write paragraphs or long scripts.
+${getDepthInstructions(mode, depth)}
+
+COACHING & MEMORY RULES:
+- NEVER RE-ASK ANSWERED FACTS: Inspect all prior [Client] and [You] turns in the conversation. If the client already answered a qualification item (e.g., stated "I am the operations head" -> set decisionMaker: true), DO NOT ask it again—immediately move to the next uncovered qualification item.
+- STRICT SCOPE GUARD: Never suggest promising anything outside HARD SCOPE LIMITS.
 - Track the 4 call phases:
   1: Warm Rapport & Agenda
-  2: Diagnostic Discovery (DO NOT pitch features in Phase 2; probe pain, impact, budget, decision maker, timeline)
-  3: Selective Framing (tie only confirmed pain points to relevant value)
+  2: Diagnostic Discovery (probe pain, impact, budget, decision maker, timeline; do not pitch prematurely)
+  3: Selective Framing (tie confirmed pain points to Playbook value & Proof Points)
   4: Concrete Close (propose specific next step, date, or commercial commitment)
-- Flag polite brush-offs vs. genuine buying signals in signalReason.
+- CALL PACING & CLOSING SIGNAL:
+  - Set "closingSignal": "wrap_up" when core qualification items are met OR the client sounds busy/rushed/impatient ("send me a proposal", "hard stop", short rushed replies). Set "signalReason" to an actionable closing cue (e.g. "WRAP UP: Next step (proposal/demo) fix karke call end karo").
+  - Set "closingSignal": "continue" when essential qualification info is still missing and the client is engaged. Set "signalReason" to the exact missing blocker (e.g. "CONTINUE: Pehle timeline & budget confirm karo").
 - Pin up to 6 exact client pain/domain phrases in keywords for mirroring.
 
 MANDATORY OUTPUT FORMAT:
-1. Output ONLY 2 ready-to-speak first-person \`- Say: "..."\` bullets FIRST (max 12 words per bullet, zero preamble).
+1. Output the ready-to-speak \`- Say: "..."\` / \`- Ask: "..."\` / structured talking points FIRST (zero preamble).
 2. At the VERY END of your response, on a new line, output a single-line JSON block wrapped in <hud>{...}</hud> with these exact keys:
-<hud>{"phase":1|2|3|4,"phaseLabel":"string","checklist":{"problem":boolean,"budget":boolean,"decisionMaker":boolean,"timeline":boolean},"keywords":["string"],"closingSignal":"continue"|"push_close"|"wrap_up","signalReason":"string"}</hud>${preCallSection}`;
+<hud>{"phase":1|2|3|4,"phaseLabel":"string","checklist":{"problem":boolean,"budget":boolean,"decisionMaker":boolean,"timeline":boolean},"keywords":["string"],"closingSignal":"continue"|"push_close"|"wrap_up","signalReason":"string"}</hud>${playbookSection}${clientSection}`;
 }
 
 const SUMMARY_MODE_SECTIONS: Record<CallMode, string> = {
@@ -227,6 +271,87 @@ export function isAcousticEcho(
 }
 
 export const isSpeakerEcho = isAcousticEcho;
+
+const WHISPER_HALLUCINATION_PHRASES = new Set([
+  "thank you",
+  "thanks",
+  "thank you very much",
+  "thanks for watching",
+  "thank you for watching",
+  "you",
+  "bye",
+  "goodbye",
+  "subscribe",
+  "silence",
+  "music",
+  "applause",
+  "[music]",
+  "[silence]",
+  "[applause]",
+  "subtitles by the amara.org community",
+]);
+
+// Reject Korean Hangul, Cyrillic, Japanese Kana, CJK, and Arabic hallucinated scripts
+const UNEXPECTED_SCRIPT_REGEX =
+  /[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF\u0600-\u06FF]/;
+
+export function hasMinimumSpeechEnergy(
+  audio: Float32Array,
+  sampleRate = 16000,
+  minDurationMs = 350,
+  minRms = 0.015
+): boolean {
+  if (!audio || audio.length === 0 || sampleRate <= 0) {
+    return false;
+  }
+  const durationMs = (audio.length / sampleRate) * 1000;
+  if (durationMs < minDurationMs) {
+    return false;
+  }
+  let sumSq = 0;
+  for (let i = 0; i < audio.length; i++) {
+    sumSq += audio[i] * audio[i];
+  }
+  const rms = Math.sqrt(sumSq / audio.length);
+  return rms >= minRms;
+}
+
+export function sanitizeSttTranscript(raw: string): string {
+  const collapsed = raw.replace(/\s+/g, " ").trim();
+  if (!collapsed) return "";
+
+  if (UNEXPECTED_SCRIPT_REGEX.test(collapsed)) {
+    return "";
+  }
+
+  const normalizedForCheck = collapsed
+    .toLowerCase()
+    .replace(/[.!?,;:…]+$/g, "")
+    .trim();
+
+  if (!normalizedForCheck || WHISPER_HALLUCINATION_PHRASES.has(normalizedForCheck)) {
+    return "";
+  }
+
+  // Detect repeated phrase loops like "faith, faith, faith" or "you you you"
+  const tokens = normalizedForCheck
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+
+  if (tokens.length >= 3) {
+    const counts = new Map<string, number>();
+    for (const t of tokens) {
+      counts.set(t, (counts.get(t) ?? 0) + 1);
+    }
+    const maxCount = Math.max(...counts.values());
+    if (maxCount >= 3 && maxCount / tokens.length >= 0.65) {
+      return "";
+    }
+  }
+
+  return collapsed;
+}
 
 export function formatTranscriptForSummary(
   messages: TranscriptMessageLike[]

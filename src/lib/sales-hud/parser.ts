@@ -56,11 +56,12 @@ function sanitizeHud(raw: unknown): Partial<SalesHudState> | null {
       .slice(0, 6);
   }
 
-  if (
-    typeof obj.closingSignal === "string" &&
-    VALID_SIGNALS.has(obj.closingSignal as ClosingSignal)
-  ) {
-    result.closingSignal = obj.closingSignal as ClosingSignal;
+  const rawSignal = obj.closingSignal ?? obj.signal;
+  if (typeof rawSignal === "string") {
+    const normalized = rawSignal.trim().toLowerCase() as ClosingSignal;
+    if (VALID_SIGNALS.has(normalized)) {
+      result.closingSignal = normalized;
+    }
   }
 
   if (typeof obj.signalReason === "string") {

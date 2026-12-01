@@ -9,6 +9,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { TYPE_PROVIDER } from "@/types";
 import curl2Json from "@bany/curl-to-json";
 import { shouldUsePluelyAPI } from "./pluely.api";
+import { sanitizeSttTranscript } from "../sales-hud/prompt";
 
 // Pluely STT function
 async function fetchPluelySTT(
@@ -40,7 +41,11 @@ async function fetchPluelySTT(
     }
 
     if (response.success && response.transcription) {
-      return response.transcription;
+      const clean = sanitizeSttTranscript(response.transcription);
+      if (!clean) {
+        throw new Error("No transcription found");
+      }
+      return clean;
     } else {
       throw new Error(response.error || "Transcription failed");
     }
@@ -254,7 +259,11 @@ export async function fetchSTT(params: STTParams): Promise<string> {
       if (!trimmedPlain) {
         throw new Error("No transcription found");
       }
-      return [...warnings, trimmedPlain].filter(Boolean).join("; ");
+      const cleanPlain = sanitizeSttTranscript(trimmedPlain);
+      if (!cleanPlain) {
+        throw new Error("No transcription found");
+      }
+      return [...warnings, cleanPlain].filter(Boolean).join("; ");
     }
 
     if (
@@ -272,7 +281,8 @@ export async function fetchSTT(params: STTParams): Promise<string> {
     // Extract transcription
     const rawPath = provider.responseContentPath || "text";
     const path = rawPath.charAt(0).toLowerCase() + rawPath.slice(1);
-    const transcription = (getByPath(data, path) || "").trim();
+    const rawTranscription = (getByPath(data, path) || "").trim();
+    const transcription = sanitizeSttTranscript(rawTranscription);
 
     if (!transcription) {
       throw new Error("No transcription found");

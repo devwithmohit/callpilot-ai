@@ -15,18 +15,21 @@ const PHASE_LABELS: Record<1 | 2 | 3 | 4, string> = {
 
 const SIGNAL_STYLES: Record<
   SalesHudState["closingSignal"],
-  { badge: string; label: string }
+  { badge: string; banner: string; label: string }
 > = {
   continue: {
     badge: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
+    banner: "bg-emerald-500/10 text-emerald-300 border-emerald-500/25",
     label: "CONTINUE",
   },
   push_close: {
     badge: "bg-amber-500/15 text-amber-400 border-amber-500/30",
+    banner: "bg-amber-500/15 text-amber-300 border-amber-500/35",
     label: "PUSH CLOSE",
   },
   wrap_up: {
-    badge: "bg-rose-500/15 text-rose-400 border-rose-500/30",
+    badge: "bg-amber-500/20 text-amber-300 border-amber-400/50",
+    banner: "bg-amber-500/20 text-amber-200 border-amber-400/50",
     label: "WRAP UP",
   },
 };
@@ -72,6 +75,21 @@ export const SalesHud = ({ state }: SalesHudProps) => {
           )}
         </div>
       </div>
+
+      {/* Pacing Banner */}
+      {state.signalReason && (
+        <div
+          className={cn(
+            "flex items-center gap-1.5 px-2 py-1 rounded border text-[10px] font-medium",
+            signal.banner
+          )}
+        >
+          <span className="font-bold flex-shrink-0">{signal.label}:</span>
+          <span className="truncate" title={state.signalReason}>
+            {state.signalReason}
+          </span>
+        </div>
+      )}
 
       {/* Middle row: 4 compact Deal Checklist pills */}
       <div className="grid grid-cols-4 gap-1.5">

@@ -7,6 +7,7 @@ import { Button } from "@/components";
 import { useApp } from "@/contexts";
 import { floatArrayToWav } from "@/lib/utils";
 import { shouldUsePluelyAPI } from "@/lib/functions/pluely.api";
+import { hasMinimumSpeechEnergy } from "@/lib/sales-hud";
 
 interface AutoSpeechVADProps {
   submit: UseCompletionReturn["submit"];
@@ -39,10 +40,13 @@ const AutoSpeechVADInternal = ({
         };
 
   const vad = useMicVAD({
-    userSpeakingThreshold: 0.6,
+    userSpeakingThreshold: 0.75,
     startOnLoad: true,
     additionalAudioConstraints: audioConstraints,
     onSpeechEnd: async (audio) => {
+      if (!hasMinimumSpeechEnergy(audio, 16000, 350, 0.015)) {
+        return;
+      }
       try {
         // convert float32array to blob
         const audioBlob = floatArrayToWav(audio, 16000, "wav");

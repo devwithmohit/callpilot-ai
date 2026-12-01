@@ -48,6 +48,10 @@ export const SystemAudio = (props: useSystemAudioType) => {
     setContextContent,
     preCallContext,
     setPreCallContext,
+    clientMemories,
+    saveActiveClientMemory,
+    selectClientMemory,
+    deleteSavedClientMemory,
     salesHudState,
     generatePostCallSummary,
     startNewConversation,
@@ -407,6 +411,10 @@ export const SystemAudio = (props: useSystemAudioType) => {
                       setContextContent={setContextContent}
                       preCallContext={preCallContext}
                       setPreCallContext={setPreCallContext}
+                      clientMemories={clientMemories}
+                      onSaveClientMemory={saveActiveClientMemory}
+                      onSelectClientMemory={selectClientMemory}
+                      onDeleteClientMemory={deleteSavedClientMemory}
                     />
 
                     {/* Help/Keyboard Shortcuts */}

@@ -10,8 +10,10 @@ import {
   formatSpeakerTurn,
   formatTranscriptForSummary,
   getPostCallSummaryPrompt,
+  hasMinimumSpeechEnergy,
   isAcousticEcho,
   isSpeakerEcho,
+  sanitizeSttTranscript,
 } from "./prompt.ts";
 import { DEFAULT_PRE_CALL_CONTEXT } from "./types.ts";
 
@@ -265,4 +267,78 @@ test("formatSpeakerTurn and formatTranscriptForSummary attribute [Client] and [Y
       "[You]: Legacy message without prefix",
     ].join("\n\n")
   );
+});
+
+test("sanitizeSttTranscript drops Whisper hallucinations and unexpected scripts while keeping EN/HI/Hinglish", () => {
+  assert.equal(sanitizeSttTranscript("Thank you."), "");
+  assert.equal(sanitizeSttTranscript("Thanks for watching!"), "");
+  assert.equal(sanitizeSttTranscript("you"), "");
+  assert.equal(sanitizeSttTranscript("faith, faith, faith, faith"), "");
+  assert.equal(sanitizeSttTranscript("감사합니다"), "");
+  assert.equal(sanitizeSttTranscript("Спасибо"), "");
+  assert.equal(
+    sanitizeSttTranscript("Haan bilkul, next week demo schedule kar lete hain."),
+    "Haan bilkul, next week demo schedule kar lete hain."
+  );
+  assert.equal(
+    sanitizeSttTranscript("हमारा बजट 10 लाख के आसपास है"),
+    "हमारा बजट 10 लाख के आसपास है"
+  );
+});
+
+test("hasMinimumSpeechEnergy rejects short or silent fan noise and accepts real speech", () => {
+  const shortAudio = new Float32Array(3000).fill(0.1); // 187ms < 350ms
+  assert.equal(hasMinimumSpeechEnergy(shortAudio, 16000, 350, 0.015), false);
+
+  const quietFanNoise = new Float32Array(8000).fill(0.004); // 500ms but RMS 0.004 < 0.015
+  assert.equal(hasMinimumSpeechEnergy(quietFanNoise, 16000, 350, 0.015), false);
+
+  const realSpeech = new Float32Array(8000).fill(0.05); // 500ms, RMS 0.05
+  assert.equal(hasMinimumSpeechEnergy(realSpeech, 16000, 350, 0.015), true);
+});
+
+test("buildSalesCoPilotPrompt injects Two-Layer Playbook + Client Memory, adaptive depth, and pacing", () => {
+  const salesPrompt = buildSalesCoPilotPrompt("", {
+    ...DEFAULT_PRE_CALL_CONTEXT,
+    callMode: "b2b_sales",
+    responseDepth: "short",
+    playbook: {
+      myServiceOffer: "AI Ops Automation ($8k)",
+      hardScopeLimits: "No custom ERP builds",
+      proofPoints: "Saved Acme 40% ops hours",
+    },
+    clientNameCompany: "Priya - Acme Corp",
+    whyWeReachedOut: "Hiring spike in ops",
+    clientPainPoints: "Manual CSV work",
+    callObjective: "Book 15-min audit",
+    clientExecutionNotes: "[2026-11-30] Interested in Q1 rollout",
+    enabled: true,
+  });
+
+  assert.match(salesPrompt, /HARD SCOPE LIMITS.*No custom ERP builds/);
+  assert.match(salesPrompt, /Saved Acme 40% ops hours/);
+  assert.match(salesPrompt, /Hiring spike in ops/);
+  assert.match(salesPrompt, /Interested in Q1 rollout/);
+  assert.match(salesPrompt, /NEVER RE-ASK ANSWERED FACTS/);
+  assert.match(salesPrompt, /1 refined `- Say: "\.\.\."` line/);
+
+  const interviewPrompt = buildSalesCoPilotPrompt("", {
+    ...DEFAULT_PRE_CALL_CONTEXT,
+    callMode: "job_interview",
+    responseDepth: "auto",
+    enabled: true,
+  });
+  assert.match(interviewPrompt, /3–4 crisp, structured talking points/);
+});
+
+test("extractHudFromStream normalizes WRAP_UP and CONTINUE pacing signals", () => {
+  const wrapUp = extractHudFromStream(
+    '- Say: "Let us lock Thursday 3 PM."\n<hud>{"phase":4,"phaseLabel":"Concrete Close","checklist":{"problem":true,"budget":true,"decisionMaker":true,"timeline":true},"keywords":["Q1 rollout"],"signal":"WRAP_UP","signalReason":"WRAP UP: Next step (proposal/demo) fix karke call end karo"}</hud>'
+  );
+  assert.equal(wrapUp.hud?.closingSignal, "wrap_up");
+
+  const cont = extractHudFromStream(
+    '- Ask: "Who signs off on budget?"\n<hud>{"phase":2,"phaseLabel":"Discovery","checklist":{"problem":true,"budget":false,"decisionMaker":false,"timeline":false},"keywords":[],"signal":"CONTINUE","signalReason":"CONTINUE: Pehle timeline & budget confirm karo"}</hud>'
+  );
+  assert.equal(cont.hud?.closingSignal, "continue");
 });

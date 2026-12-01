@@ -24,5 +24,12 @@ pub fn migrations() -> Vec<Migration> {
             sql: include_str!("migrations/add-message-source.sql"),
             kind: MigrationKind::Up,
         },
+        // Migration 4: Create client_memories table for Layer 2 per-client execution memory
+        Migration {
+            version: 4,
+            description: "create_client_memories_table",
+            sql: include_str!("migrations/add-client-memory.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }

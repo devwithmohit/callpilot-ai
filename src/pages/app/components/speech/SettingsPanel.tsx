@@ -22,7 +22,13 @@ import {
   ChevronUpIcon,
 } from "lucide-react";
 import { VadConfig } from "@/hooks/useSystemAudio";
-import { CallMode, PreCallContext } from "@/lib/sales-hud";
+import {
+  CallMode,
+  ClientMemoryRecord,
+  DEFAULT_MY_PLAYBOOK,
+  PreCallContext,
+  ResponseDepth,
+} from "@/lib/sales-hud";
 import {
   PROMPT_TEMPLATES,
   getPromptTemplateById,
@@ -62,9 +68,13 @@ interface SettingsPanelProps {
   setUseSystemPrompt: (value: boolean) => void;
   contextContent: string;
   setContextContent: (content: string) => void;
-  // Sales Co-Pilot Pre-Call Research
+  // Sales Co-Pilot Pre-Call Research & Two-Layer Memory
   preCallContext: PreCallContext;
   setPreCallContext: (next: PreCallContext) => void;
+  clientMemories?: ClientMemoryRecord[];
+  onSaveClientMemory?: () => Promise<ClientMemoryRecord | null>;
+  onSelectClientMemory?: (clientId: string) => void;
+  onDeleteClientMemory?: (clientId: string) => Promise<void>;
 }
 
 export const SettingsPanel = ({
@@ -76,6 +86,10 @@ export const SettingsPanel = ({
   setContextContent,
   preCallContext,
   setPreCallContext,
+  clientMemories = [],
+  onSaveClientMemory,
+  onSelectClientMemory,
+  onDeleteClientMemory,
 }: SettingsPanelProps) => {
   const [isOpen, setIsOpen] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -172,123 +186,283 @@ export const SettingsPanel = ({
             </div>
 
             {preCallContext.enabled && (
-              <div className="space-y-2">
-                <div className="space-y-1">
-                  <Label className="text-[10px] font-medium">Call Mode</Label>
-                  <Select
-                    value={preCallContext.callMode ?? "universal"}
-                    onValueChange={(value) =>
-                      setPreCallContext({
-                        ...preCallContext,
-                        callMode: value as CallMode,
-                      })
-                    }
-                  >
-                    <SelectTrigger className="w-full h-7 text-xs">
-                      <SelectValue placeholder="Select call mode" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="universal" className="text-xs">
-                        Universal (Auto-Detect)
-                      </SelectItem>
-                      <SelectItem value="b2b_sales" className="text-xs">
-                        B2B Sales
-                      </SelectItem>
-                      <SelectItem value="job_interview" className="text-xs">
-                        Job Interview
-                      </SelectItem>
-                      <SelectItem value="client_discovery" className="text-xs">
-                        Client Discovery
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-
+              <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-2">
                   <div className="space-y-1">
+                    <Label className="text-[10px] font-medium">Call Mode</Label>
+                    <Select
+                      value={preCallContext.callMode ?? "universal"}
+                      onValueChange={(value) =>
+                        setPreCallContext({
+                          ...preCallContext,
+                          callMode: value as CallMode,
+                        })
+                      }
+                    >
+                      <SelectTrigger className="w-full h-7 text-xs">
+                        <SelectValue placeholder="Select call mode" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="universal" className="text-xs">
+                          Universal (Auto-Detect)
+                        </SelectItem>
+                        <SelectItem value="b2b_sales" className="text-xs">
+                          B2B Sales
+                        </SelectItem>
+                        <SelectItem value="job_interview" className="text-xs">
+                          Job Interview
+                        </SelectItem>
+                        <SelectItem value="client_discovery" className="text-xs">
+                          Client Discovery
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="space-y-1">
                     <Label className="text-[10px] font-medium">
-                      My Service & Offer
+                      Response Depth
+                    </Label>
+                    <Select
+                      value={preCallContext.responseDepth ?? "auto"}
+                      onValueChange={(value) =>
+                        setPreCallContext({
+                          ...preCallContext,
+                          responseDepth: value as ResponseDepth,
+                        })
+                      }
+                    >
+                      <SelectTrigger className="w-full h-7 text-xs">
+                        <SelectValue placeholder="Response depth" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="auto" className="text-xs">
+                          Auto (Smart)
+                        </SelectItem>
+                        <SelectItem value="short" className="text-xs">
+                          Short Cues
+                        </SelectItem>
+                        <SelectItem value="detailed" className="text-xs">
+                          Detailed (Interview & Tech)
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                {/* Layer 1: My Company & Offer Playbook */}
+                <div className="space-y-2 pt-2 border-t border-border/40">
+                  <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide">
+                    Layer 1 · My Playbook (Global)
+                  </p>
+                  <div className="space-y-1">
+                    <Label className="text-[10px] font-medium">
+                      My Service, Deliverables & Pricing
                     </Label>
                     <Input
-                      placeholder="e.g., AI Ops Automation"
-                      value={preCallContext.serviceOffer}
+                      placeholder="e.g., AI Ops Automation ($5k–$15k, 3-week delivery)"
+                      value={
+                        preCallContext.playbook?.myServiceOffer ??
+                        preCallContext.serviceOffer
+                      }
                       onChange={(e) =>
                         setPreCallContext({
                           ...preCallContext,
                           serviceOffer: e.target.value,
+                          playbook: {
+                            ...(preCallContext.playbook ?? DEFAULT_MY_PLAYBOOK),
+                            myServiceOffer: e.target.value,
+                          },
                         })
                       }
                       className="h-7 text-xs"
                     />
                   </div>
-                  <div className="space-y-1">
-                    <Label className="text-[10px] font-medium">
-                      Pricing Range
-                    </Label>
-                    <Input
-                      placeholder="e.g., $5k–$15k/mo"
-                      value={preCallContext.pricingRange}
-                      onChange={(e) =>
-                        setPreCallContext({
-                          ...preCallContext,
-                          pricingRange: e.target.value,
-                        })
-                      }
-                      className="h-7 text-xs"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="space-y-1">
-                    <Label className="text-[10px] font-medium">
-                      Client Company & Role
-                    </Label>
-                    <Input
-                      placeholder="e.g., Acme Corp — VP Ops"
-                      value={preCallContext.clientNameCompany}
-                      onChange={(e) =>
-                        setPreCallContext({
-                          ...preCallContext,
-                          clientNameCompany: e.target.value,
-                        })
-                      }
-                      className="h-7 text-xs"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-[10px] font-medium">
-                      Call Objective
-                    </Label>
-                    <Input
-                      placeholder="e.g., Book technical scoping"
-                      value={preCallContext.callObjective}
-                      onChange={(e) =>
-                        setPreCallContext({
-                          ...preCallContext,
-                          callObjective: e.target.value,
-                        })
-                      }
-                      className="h-7 text-xs"
-                    />
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <Label className="text-[10px] font-medium">
+                        Hard Scope Limits (Do Not Promise)
+                      </Label>
+                      <Input
+                        placeholder="e.g., No custom ERP builds or 24/7 SLA"
+                        value={preCallContext.playbook?.hardScopeLimits ?? ""}
+                        onChange={(e) =>
+                          setPreCallContext({
+                            ...preCallContext,
+                            playbook: {
+                              ...(preCallContext.playbook ?? DEFAULT_MY_PLAYBOOK),
+                              hardScopeLimits: e.target.value,
+                            },
+                          })
+                        }
+                        className="h-7 text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[10px] font-medium">
+                        Proof Points / Case Studies
+                      </Label>
+                      <Input
+                        placeholder="e.g., Cut Acme ops cost 40% in 30 days"
+                        value={preCallContext.playbook?.proofPoints ?? ""}
+                        onChange={(e) =>
+                          setPreCallContext({
+                            ...preCallContext,
+                            playbook: {
+                              ...(preCallContext.playbook ?? DEFAULT_MY_PLAYBOOK),
+                              proofPoints: e.target.value,
+                            },
+                          })
+                        }
+                        className="h-7 text-xs"
+                      />
+                    </div>
                   </div>
                 </div>
 
-                <div className="space-y-1">
-                  <Label className="text-[10px] font-medium">
-                    Researched Pain Points
-                  </Label>
-                  <Textarea
-                    placeholder="Key bottlenecks, tech stack, or triggers from pre-call research..."
-                    value={preCallContext.clientPainPoints}
-                    onChange={(e) =>
-                      setPreCallContext({
-                        ...preCallContext,
-                        clientPainPoints: e.target.value,
-                      })
-                    }
-                    className="min-h-16 resize-none text-xs"
-                  />
+                {/* Layer 2: Client & Outreach Execution Memory */}
+                <div className="space-y-2 pt-2 border-t border-border/40">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide">
+                      Layer 2 · Client Execution Memory
+                    </p>
+                    <div className="flex items-center gap-1">
+                      {clientMemories.length > 0 && (
+                        <Select
+                          value={preCallContext.activeClientId || ""}
+                          onValueChange={(id) => onSelectClientMemory?.(id)}
+                        >
+                          <SelectTrigger className="h-6 text-[10px] w-36">
+                            <SelectValue placeholder="Load saved client" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {clientMemories.map((cm) => (
+                              <SelectItem
+                                key={cm.id}
+                                value={cm.id}
+                                className="text-xs"
+                              >
+                                {cm.clientName || cm.clientCompany || "Client"}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
+                      {onSaveClientMemory && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-6 text-[10px] px-2"
+                          onClick={() => void onSaveClientMemory()}
+                        >
+                          Save Client
+                        </Button>
+                      )}
+                      {preCallContext.activeClientId && onDeleteClientMemory && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 text-[10px] px-1.5 text-destructive"
+                          onClick={() =>
+                            void onDeleteClientMemory(
+                              preCallContext.activeClientId!
+                            )
+                          }
+                        >
+                          Del
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <Label className="text-[10px] font-medium">
+                        Client Name & Company
+                      </Label>
+                      <Input
+                        placeholder="e.g., Priya — Acme Corp"
+                        value={preCallContext.clientNameCompany}
+                        onChange={(e) =>
+                          setPreCallContext({
+                            ...preCallContext,
+                            clientNameCompany: e.target.value,
+                          })
+                        }
+                        className="h-7 text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[10px] font-medium">
+                        Call Goal
+                      </Label>
+                      <Input
+                        placeholder="e.g., Book 15-min technical audit"
+                        value={preCallContext.callObjective}
+                        onChange={(e) =>
+                          setPreCallContext({
+                            ...preCallContext,
+                            callObjective: e.target.value,
+                          })
+                        }
+                        className="h-7 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label className="text-[10px] font-medium">
+                      Why We Reached Out (Outreach Hook)
+                    </Label>
+                    <Input
+                      placeholder="e.g., Saw hiring spike in ops + manual CSV bottlenecks"
+                      value={preCallContext.whyWeReachedOut ?? ""}
+                      onChange={(e) =>
+                        setPreCallContext({
+                          ...preCallContext,
+                          whyWeReachedOut: e.target.value,
+                        })
+                      }
+                      className="h-7 text-xs"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <Label className="text-[10px] font-medium">
+                        Researched Pain Points
+                      </Label>
+                      <Textarea
+                        placeholder="Known bottlenecks & pre-call notes..."
+                        value={preCallContext.clientPainPoints}
+                        onChange={(e) =>
+                          setPreCallContext({
+                            ...preCallContext,
+                            clientPainPoints: e.target.value,
+                          })
+                        }
+                        className="min-h-14 resize-none text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[10px] font-medium">
+                        Running Execution Notes
+                      </Label>
+                      <Textarea
+                        placeholder="Auto-updated after calls; editable for follow-ups..."
+                        value={preCallContext.clientExecutionNotes ?? ""}
+                        onChange={(e) =>
+                          setPreCallContext({
+                            ...preCallContext,
+                            clientExecutionNotes: e.target.value,
+                          })
+                        }
+                        className="min-h-14 resize-none text-xs"
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
             )}

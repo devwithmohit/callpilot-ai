@@ -19,13 +19,20 @@ import {
   CONVERSATION_SAVE_DEBOUNCE_MS,
   generateConversationId,
   generateMessageId,
+  listClientMemories,
+  upsertClientMemory,
+  appendClientExecutionNotes,
+  deleteClientMemory,
 } from "@/lib";
 import { Message, MessageSource } from "@/types/completion";
 import {
   PreCallContext,
   SalesHudState,
+  ClientMemoryRecord,
   DEFAULT_PRE_CALL_CONTEXT,
+  DEFAULT_MY_PLAYBOOK,
   SALES_PRECALL_STORAGE_KEY,
+  MY_PLAYBOOK_STORAGE_KEY,
   buildSalesCoPilotPrompt,
   extractHudFromStream,
   mergeHudState,
@@ -33,6 +40,7 @@ import {
   formatSpeakerTurn,
   formatTranscriptForSummary,
   getPostCallSummaryPrompt,
+  hasMinimumSpeechEnergy,
   isAcousticEcho,
   RecentClientTurn,
 } from "@/lib/sales-hud";
@@ -116,16 +124,35 @@ export function useSystemAudio() {
   const [useSystemPrompt, setUseSystemPrompt] = useState<boolean>(true);
   const [contextContent, setContextContent] = useState<string>("");
   const [preCallContext, setPreCallContext] = useState<PreCallContext>(() => {
+    let savedPlaybook = { ...DEFAULT_MY_PLAYBOOK };
+    const rawPlaybook = safeLocalStorage.getItem(MY_PLAYBOOK_STORAGE_KEY);
+    if (rawPlaybook) {
+      try {
+        savedPlaybook = { ...DEFAULT_MY_PLAYBOOK, ...JSON.parse(rawPlaybook) };
+      } catch {
+        // Ignore malformed playbook JSON
+      }
+    }
+
     const saved = safeLocalStorage.getItem(SALES_PRECALL_STORAGE_KEY);
     if (saved) {
       try {
-        return { ...DEFAULT_PRE_CALL_CONTEXT, ...JSON.parse(saved) };
+        const parsed = JSON.parse(saved);
+        return {
+          ...DEFAULT_PRE_CALL_CONTEXT,
+          ...parsed,
+          playbook: {
+            ...savedPlaybook,
+            ...(parsed?.playbook || {}),
+          },
+        };
       } catch {
-        return DEFAULT_PRE_CALL_CONTEXT;
+        return { ...DEFAULT_PRE_CALL_CONTEXT, playbook: savedPlaybook };
       }
     }
-    return DEFAULT_PRE_CALL_CONTEXT;
+    return { ...DEFAULT_PRE_CALL_CONTEXT, playbook: savedPlaybook };
   });
+  const [clientMemories, setClientMemories] = useState<ClientMemoryRecord[]>([]);
   const [salesHudState, setSalesHudState] = useState<SalesHudState>(
     createInitialHudState
   );
@@ -211,11 +238,12 @@ export function useSystemAudio() {
         };
 
   const micVad = useMicVAD({
-    userSpeakingThreshold: 0.6,
+    userSpeakingThreshold: 0.75,
     startOnLoad: false,
     additionalAudioConstraints: micAudioConstraints,
     onSpeechEnd: async (audio) => {
       if (!capturingRef.current) return;
+      if (!hasMinimumSpeechEnergy(audio, 16000, 350, 0.015)) return;
       const myGen = captureGenerationRef.current;
       const micAbort = new AbortController();
       sttAbortControllersRef.current.add(micAbort);
@@ -336,6 +364,13 @@ export function useSystemAudio() {
         console.error("Failed to load VAD config:", error);
       }
     }
+
+    // Load Layer 2 client execution memories from SQLite
+    listClientMemories()
+      .then((records) => setClientMemories(records))
+      .catch((err) =>
+        console.warn("Failed to load client execution memories:", err)
+      );
   }, []);
 
   // Load quick actions from localStorage on mount
@@ -642,10 +677,80 @@ export function useSystemAudio() {
     preCallContextRef.current = next;
     try {
       safeLocalStorage.setItem(SALES_PRECALL_STORAGE_KEY, JSON.stringify(next));
+      if (next.playbook) {
+        safeLocalStorage.setItem(
+          MY_PLAYBOOK_STORAGE_KEY,
+          JSON.stringify(next.playbook)
+        );
+      }
     } catch (err) {
       console.error("Failed to save pre-call context:", err);
     }
   }, []);
+
+  const saveActiveClientMemory = useCallback(async () => {
+    const current = preCallContextRef.current;
+    const rawName = current.clientNameCompany.trim();
+    if (!rawName && !current.clientPainPoints.trim() && !current.callObjective.trim()) {
+      return null;
+    }
+
+    const [namePart, ...companyParts] = rawName.split(/[-–—@]/);
+    const id = current.activeClientId || `client_${Date.now()}`;
+    const saved = await upsertClientMemory({
+      id,
+      clientName: (namePart || rawName).trim(),
+      clientCompany: companyParts.join("-").trim() || rawName,
+      whyWeReachedOut: current.whyWeReachedOut ?? "",
+      clientPainPoints: current.clientPainPoints,
+      callGoal: current.callObjective,
+      clientExecutionNotes: current.clientExecutionNotes ?? "",
+      updatedAt: Date.now(),
+    });
+
+    updatePreCallContext({ ...current, activeClientId: saved.id });
+    const refreshed = await listClientMemories();
+    setClientMemories(refreshed);
+    return saved;
+  }, [updatePreCallContext]);
+
+  const selectClientMemory = useCallback(
+    (clientId: string) => {
+      const found = clientMemories.find((c) => c.id === clientId);
+      if (!found) return;
+      const current = preCallContextRef.current;
+      const combinedName =
+        found.clientCompany && found.clientCompany !== found.clientName
+          ? `${found.clientName} - ${found.clientCompany}`
+          : found.clientName || found.clientCompany;
+
+      updatePreCallContext({
+        ...current,
+        activeClientId: found.id,
+        clientNameCompany: combinedName,
+        whyWeReachedOut: found.whyWeReachedOut,
+        clientPainPoints: found.clientPainPoints,
+        callObjective: found.callGoal,
+        clientExecutionNotes: found.clientExecutionNotes,
+      });
+    },
+    [clientMemories, updatePreCallContext]
+  );
+
+  const deleteSavedClientMemory = useCallback(
+    async (clientId: string) => {
+      await deleteClientMemory(clientId);
+      const refreshed = await listClientMemories();
+      setClientMemories(refreshed);
+      if (preCallContextRef.current.activeClientId === clientId) {
+        updatePreCallContext({
+          ...preCallContextRef.current,
+          activeClientId: "",
+        });
+      }
+    },
+    [updatePreCallContext]
+  );
 
   // Quick actions management
   const saveQuickActions = useCallback((actions: string[]) => {
@@ -806,6 +911,16 @@ export function useSystemAudio() {
         }
 
         try {
+          const pre = preCallContextRef.current;
+          const isDetailedMode =
+            pre.responseDepth === "detailed" ||
+            (pre.responseDepth !== "short" && pre.callMode === "job_interview");
+          const liveMaxTokens = (options?.parseHud ?? true)
+            ? isDetailedMode
+              ? 340
+              : 220
+            : undefined;
+
           for await (const chunk of fetchAIResponse({
             provider: usePluelyAPI ? undefined : provider,
             selectedProvider: selectedAIProvider,
@@ -814,7 +929,7 @@ export function useSystemAudio() {
             userMessage: transcription,
             imagesBase64: [],
             signal: controller.signal,
-            maxTokens: (options?.parseHud ?? true) ? 220 : undefined,
+            maxTokens: liveMaxTokens,
             skipResponseSettings: true,
           })) {
             if (activeRequestIdRef.current !== requestId) return;
@@ -898,11 +1013,18 @@ export function useSystemAudio() {
 
     const preCall = preCallContextRef.current;
     const preCallDetails = [
+      preCall.playbook?.myServiceOffer &&
+        `Service/Offer: ${preCall.playbook.myServiceOffer}`,
+      preCall.playbook?.hardScopeLimits &&
+        `Hard Scope Limits: ${preCall.playbook.hardScopeLimits}`,
       preCall.serviceOffer && `Service/Offer: ${preCall.serviceOffer}`,
       preCall.pricingRange && `Pricing Range: ${preCall.pricingRange}`,
       preCall.clientNameCompany && `Client/Company: ${preCall.clientNameCompany}`,
+      preCall.whyWeReachedOut && `Why We Reached Out: ${preCall.whyWeReachedOut}`,
       preCall.clientPainPoints && `Researched Pain Points: ${preCall.clientPainPoints}`,
-      preCall.callObjective && `Call Objective: ${preCall.callObjective}`,
+      preCall.callObjective && `Call Goal: ${preCall.callObjective}`,
+      preCall.clientExecutionNotes &&
+        `Prior Execution Notes: ${preCall.clientExecutionNotes}`,
     ]
       .filter(Boolean)
       .join("\n");
@@ -921,7 +1043,34 @@ export function useSystemAudio() {
       [],
       { parseHud: false }
     );
-  }, [conversation.messages, processWithAI]);
+
+    // Auto-append takeaway note to Layer 2 Client Execution Memory in SQLite
+    if (preCall.activeClientId) {
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      const lastCue = salesHudState.signalReason || "Call completed";
+      const noteEntry = `[${dateStamp}] Phase ${salesHudState.phase} (${salesHudState.phaseLabel}) — ${lastCue}`;
+      const updated = await appendClientExecutionNotes(
+        preCall.activeClientId,
+        noteEntry
+      ).catch(() => null);
+      if (updated) {
+        updatePreCallContext({
+          ...preCallContextRef.current,
+          clientExecutionNotes: updated.clientExecutionNotes,
+        });
+        listClientMemories()
+          .then((records) => setClientMemories(records))
+          .catch(() => {});
+      }
+    }
+  }, [
+    conversation.messages,
+    processWithAI,
+    salesHudState.phase,
+    salesHudState.phaseLabel,
+    salesHudState.signalReason,
+    updatePreCallContext,
+  ]);
 
   const startCapture = useCallback(async () => {
     try {
@@ -1353,6 +1502,10 @@ export function useSystemAudio() {
     setContextContent: updateContextContent,
     preCallContext,
     setPreCallContext: updatePreCallContext,
+    clientMemories,
+    saveActiveClientMemory,
+    selectClientMemory,
+    deleteSavedClientMemory,
     salesHudState,
     generatePostCallSummary,
     startNewConversation,
