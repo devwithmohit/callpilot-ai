@@ -1,134 +1,85 @@
 import {
-  Settings,
-  Code,
-  MessagesSquare,
-  WandSparkles,
+  LayoutDashboardIcon,
+  UsersIcon,
+  BookOpenIcon,
+  HistoryIcon,
+  SparklesIcon,
+  MessageSquareCodeIcon,
   AudioLinesIcon,
-  SquareSlashIcon,
-  MonitorIcon,
-  HomeIcon,
-  PowerIcon,
-  MailIcon,
-  CoffeeIcon,
-  GlobeIcon,
-  BugIcon,
-  MessageSquareTextIcon,
+  CpuIcon,
+  KeyboardIcon,
 } from "lucide-react";
-import { invoke } from "@tauri-apps/api/core";
-import { useApp } from "@/contexts";
-import { XIcon, GithubIcon } from "@/components";
 
 export const useMenuItems = () => {
-  const { hasActiveLicense } = useApp();
-
-  const menu: {
-    icon: React.ElementType;
+  const menu: Array<{
+    icon: any;
     label: string;
     href: string;
     count?: number;
-  }[] = [
+  }> = [
     {
-      icon: HomeIcon,
+      icon: LayoutDashboardIcon,
       label: "Dashboard",
       href: "/dashboard",
     },
     {
-      icon: MessagesSquare,
-      label: "Chats",
+      icon: UsersIcon,
+      label: "Clients",
+      href: "/clients",
+    },
+    {
+      icon: BookOpenIcon,
+      label: "My Playbook",
+      href: "/playbook",
+    },
+    {
+      icon: HistoryIcon,
+      label: "Call History",
       href: "/chats",
     },
     {
-      icon: WandSparkles,
-      label: "System prompts",
+      icon: SparklesIcon,
+      label: "Communication Insights",
+      href: "/insights",
+    },
+    {
+      icon: MessageSquareCodeIcon,
+      label: "System Prompts",
       href: "/system-prompts",
     },
     {
-      icon: Settings,
-      label: "App Settings",
-      href: "/settings",
-    },
-    {
-      icon: MessageSquareTextIcon,
-      label: "Responses",
-      href: "/responses",
-    },
-    {
-      icon: MonitorIcon,
-      label: "Screenshot",
-      href: "/screenshot",
-    },
-    {
       icon: AudioLinesIcon,
-      label: "Audio",
+      label: "Audio Settings",
       href: "/audio",
     },
     {
-      icon: SquareSlashIcon,
-      label: "Cursor & Shortcuts",
+      icon: CpuIcon,
+      label: "AI Providers",
+      href: "/settings",
+    },
+    {
+      icon: KeyboardIcon,
+      label: "Shortcuts & Overlay",
       href: "/shortcuts",
     },
-
-    {
-      icon: Code,
-      label: "Dev space",
-      href: "/dev-space",
-    },
   ];
 
-  const footerItems = [
-    ...(hasActiveLicense
-      ? [
-          {
-            icon: MailIcon,
-            label: "Contact Support",
-            href: "mailto:support@pluely.com",
-          },
-        ]
-      : []),
-    {
-      icon: BugIcon,
-      label: "Report a bug",
-      href: "https://github.com/iamsrikanthnani/pluely/issues/new?template=bug-report.yml",
-    },
-    {
-      icon: PowerIcon,
-      label: "Quit pluely",
-      action: async () => {
-        await invoke("exit_app");
-      },
-    },
-  ];
-
-  const footerLinks: {
+  const footerLinks: Array<{
+    icon: any;
     title: string;
-    icon: React.ElementType;
     link: string;
-  }[] = [
-    {
-      title: "Website",
-      icon: GlobeIcon,
-      link: "https://pluely.com",
-    },
-    {
-      title: "Github",
-      icon: GithubIcon,
-      link: "https://github.com/iamsrikanthnani/pluely",
-    },
-    {
-      title: "Buy Me a Coffee",
-      icon: CoffeeIcon,
-      link: "https://buymeacoffee.com/srikanthnani",
-    },
-    {
-      title: "Follow on X",
-      icon: XIcon,
-      link: "https://x.com/srikanthnani",
-    },
-  ];
+  }> = [];
+
+  const footerItems: Array<{
+    icon: any;
+    label: string;
+    href: string;
+    action?: () => void;
+  }> = [];
 
   return {
     menu,
-    footerItems,
     footerLinks,
+    footerItems,
   };
 };

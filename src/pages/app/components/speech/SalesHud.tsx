@@ -1,62 +1,89 @@
-import { SalesHudState } from "@/lib/sales-hud";
+import { useState } from "react";
+import {
+  CALL_STAGE_LABELS,
+  CallStage,
+  IntelligenceStatus,
+  SalesHudState,
+} from "@/lib/sales-hud";
 import { cn } from "@/lib/utils";
-import { CheckIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 
 interface SalesHudProps {
   state: SalesHudState;
 }
 
-const PHASE_LABELS: Record<1 | 2 | 3 | 4, string> = {
-  1: "P1 Rapport",
-  2: "P2 Discovery",
-  3: "P3 Framing",
-  4: "P4 Close",
-};
-
 const SIGNAL_STYLES: Record<
   SalesHudState["closingSignal"],
-  { badge: string; banner: string; label: string }
+  { badge: string; label: string }
 > = {
   continue: {
     badge: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
-    banner: "bg-emerald-500/10 text-emerald-300 border-emerald-500/25",
     label: "CONTINUE",
   },
   push_close: {
     badge: "bg-amber-500/15 text-amber-400 border-amber-500/30",
-    banner: "bg-amber-500/15 text-amber-300 border-amber-500/35",
     label: "PUSH CLOSE",
   },
   wrap_up: {
     badge: "bg-amber-500/20 text-amber-300 border-amber-400/50",
-    banner: "bg-amber-500/20 text-amber-200 border-amber-400/50",
     label: "WRAP UP",
   },
 };
 
+const STATUS_STYLES: Record<IntelligenceStatus, string> = {
+  Unknown: "bg-muted/30 text-muted-foreground border-border/40",
+  Identified: "bg-sky-500/10 text-sky-400 border-sky-500/30",
+  Confirmed: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
+};
+
 export const SalesHud = ({ state }: SalesHudProps) => {
+  const [expanded, setExpanded] = useState(false);
   const signal = SIGNAL_STYLES[state.closingSignal];
-  const checklistItems = [
-    { key: "problem", label: "Problem", done: state.checklist.problem },
-    { key: "budget", label: "Budget", done: state.checklist.budget },
+  const stageLabel =
+    state.phaseLabel ||
+    CALL_STAGE_LABELS[state.phase as CallStage] ||
+    "Rapport & Introduction";
+
+  const dimensions: Array<{
+    key: keyof SalesHudState["intelligence"];
+    label: string;
+    status: IntelligenceStatus;
+  }> = [
+    { key: "painPoint", label: "Pain Point", status: state.intelligence.painPoint },
+    { key: "budget", label: "Budget", status: state.intelligence.budget },
     {
       key: "decisionMaker",
       label: "Decision Maker",
-      done: state.checklist.decisionMaker,
+      status: state.intelligence.decisionMaker,
     },
-    { key: "timeline", label: "Timeline", done: state.checklist.timeline },
+    { key: "timeline", label: "Timeline", status: state.intelligence.timeline },
+    {
+      key: "interestLevel",
+      label: "Interest",
+      status: state.intelligence.interestLevel,
+    },
+    {
+      key: "serviceFit",
+      label: "Service Fit",
+      status: state.intelligence.serviceFit,
+    },
   ];
 
-  return (
-    <div className="rounded-lg border border-border/60 bg-background/80 backdrop-blur-md p-2.5 space-y-2 shadow-sm">
-      {/* Top row: Phase pill + Closing Signal badge */}
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-primary/15 text-primary border border-primary/30">
-          {PHASE_LABELS[state.phase]}
-          {state.phaseLabel ? ` · ${state.phaseLabel}` : ""}
-        </span>
+  const confirmedCount = dimensions.filter(
+    (d) => d.status === "Confirmed"
+  ).length;
+  const identifiedCount = dimensions.filter(
+    (d) => d.status === "Identified"
+  ).length;
 
-        <div className="flex items-center gap-1.5 min-w-0">
+  return (
+    <div className="rounded-lg border border-border/60 bg-background/85 backdrop-blur-md px-2.5 py-2 space-y-1.5 shadow-sm">
+      {/* Compact 1-2 line default header */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-primary/15 text-primary border border-primary/30 flex-shrink-0">
+            Stage {state.phase}/7 · {stageLabel}
+          </span>
           <span
             className={cn(
               "inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide border flex-shrink-0",
@@ -65,65 +92,64 @@ export const SalesHud = ({ state }: SalesHudProps) => {
           >
             {signal.label}
           </span>
-          {state.signalReason && (
-            <span
-              className="text-[10px] text-muted-foreground truncate max-w-[220px]"
-              title={state.signalReason}
-            >
-              {state.signalReason}
-            </span>
-          )}
         </div>
+
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground px-1.5 py-0.5 rounded hover:bg-muted/50 flex-shrink-0"
+          title={expanded ? "Collapse intelligence" : "Expand 6-dimension intelligence"}
+        >
+          <span>
+            {confirmedCount}✓ {identifiedCount}•
+          </span>
+          {expanded ? (
+            <ChevronUpIcon className="w-3 h-3" />
+          ) : (
+            <ChevronDownIcon className="w-3 h-3" />
+          )}
+        </button>
       </div>
 
-      {/* Pacing Banner */}
       {state.signalReason && (
-        <div
-          className={cn(
-            "flex items-center gap-1.5 px-2 py-1 rounded border text-[10px] font-medium",
-            signal.banner
-          )}
+        <p
+          className="text-[10px] text-muted-foreground truncate"
+          title={state.signalReason}
         >
-          <span className="font-bold flex-shrink-0">{signal.label}:</span>
-          <span className="truncate" title={state.signalReason}>
-            {state.signalReason}
-          </span>
-        </div>
+          {state.signalReason}
+        </p>
       )}
 
-      {/* Middle row: 4 compact Deal Checklist pills */}
-      <div className="grid grid-cols-4 gap-1.5">
-        {checklistItems.map((item) => (
-          <div
-            key={item.key}
-            className={cn(
-              "flex items-center justify-center gap-1 px-1.5 py-1 rounded text-[10px] font-medium border transition-colors",
-              item.done
-                ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
-                : "bg-muted/30 text-muted-foreground border-border/40"
-            )}
-          >
-            {item.done ? (
-              <CheckIcon className="w-2.5 h-2.5 flex-shrink-0" />
-            ) : (
-              <span className="text-[10px] leading-none">•</span>
-            )}
-            <span className="truncate">{item.label}</span>
+      {/* Expanded 6-dimension Client Intelligence + Keywords */}
+      {expanded && (
+        <div className="pt-1.5 border-t border-border/40 space-y-2">
+          <div className="grid grid-cols-3 gap-1.5">
+            {dimensions.map((item) => (
+              <div
+                key={item.key}
+                className={cn(
+                  "flex flex-col px-2 py-1 rounded border text-[10px]",
+                  STATUS_STYLES[item.status]
+                )}
+              >
+                <span className="font-medium truncate">{item.label}</span>
+                <span className="text-[9px] opacity-85">{item.status}</span>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
 
-      {/* Bottom row: Pinned client keyword chips */}
-      {state.keywords.length > 0 && (
-        <div className="flex items-center gap-1 flex-wrap pt-0.5">
-          {state.keywords.map((kw) => (
-            <span
-              key={kw}
-              className="px-1.5 py-0.5 rounded bg-muted/60 text-foreground/90 border border-border/40 text-[9px] font-medium"
-            >
-              {kw}
-            </span>
-          ))}
+          {state.keywords.length > 0 && (
+            <div className="flex items-center gap-1 flex-wrap">
+              {state.keywords.slice(0, 6).map((kw) => (
+                <span
+                  key={kw}
+                  className="px-1.5 py-0.5 rounded bg-muted/60 text-[9px] text-muted-foreground border border-border/40"
+                >
+                  {kw}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

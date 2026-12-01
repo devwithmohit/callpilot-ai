@@ -4,9 +4,12 @@ import {
   extractHudFromStream,
   mergeHudState,
   createInitialHudState,
+  parseStructuredLiveResponse,
+  parsePostCallReport,
 } from "./parser.ts";
 import {
   buildSalesCoPilotPrompt,
+  buildRefinementPrompt,
   formatSpeakerTurn,
   formatTranscriptForSummary,
   getPostCallSummaryPrompt,
@@ -15,7 +18,7 @@ import {
   isSpeakerEcho,
   sanitizeSttTranscript,
 } from "./prompt.ts";
-import { DEFAULT_PRE_CALL_CONTEXT } from "./types.ts";
+import { DEFAULT_MY_PLAYBOOK, DEFAULT_PRE_CALL_CONTEXT } from "./types.ts";
 
 test("extractHudFromStream streams cues first and buffers trailing partial <hud> chunks", () => {
   const firstCue = "- Ask: How many hours weekly?";
@@ -54,6 +57,14 @@ test("extractHudFromStream parses trailing <hud> block and strips it from markdo
   assert.deepEqual(result.hud, {
     phase: 2,
     phaseLabel: "Diagnostic Discovery",
+    intelligence: {
+      painPoint: "Confirmed",
+      budget: "Unknown",
+      decisionMaker: "Unknown",
+      timeline: "Unknown",
+      interestLevel: "Unknown",
+      serviceFit: "Unknown",
+    },
     checklist: {
       problem: true,
       budget: false,
@@ -140,7 +151,7 @@ test("buildSalesCoPilotPrompt injects context only when enabled", () => {
   assert.match(enabledPrompt, /\$5k-\$15k/);
   assert.match(enabledPrompt, /Acme Corp \(VP Ops\)/);
   assert.match(enabledPrompt, /<hud>\{/);
-  assert.match(enabledPrompt, /- Say:/);
+  assert.match(enabledPrompt, /\*\*SAY THIS:\*\*/);
 
   const interviewPrompt = buildSalesCoPilotPrompt(base, {
     ...DEFAULT_PRE_CALL_CONTEXT,
@@ -158,12 +169,13 @@ test("DEFAULT_PRE_CALL_CONTEXT defaults to universal mode and enabled=true", () 
 
 test("getPostCallSummaryPrompt is mode-aware and forbids inventing unmentioned facts", () => {
   const salesSummary = getPostCallSummaryPrompt("b2b_sales");
-  assert.match(salesSummary, /Deal Qualification \(BANT\)/);
+  assert.match(salesSummary, /## Executive Summary/);
+  assert.match(salesSummary, /## Communication Coaching/);
   assert.match(salesSummary, /Not discussed/);
 
   const interviewSummary = getPostCallSummaryPrompt("job_interview");
-  assert.match(interviewSummary, /Interview Summary/);
-  assert.match(interviewSummary, /Thank-You & Follow-Up Email Draft/);
+  assert.match(interviewSummary, /## Executive Summary/);
+  assert.match(interviewSummary, /## Follow-Up Email Draft/);
   assert.match(interviewSummary, /Not discussed/);
 });
 
@@ -303,6 +315,7 @@ test("buildSalesCoPilotPrompt injects Two-Layer Playbook + Client Memory, adapti
     callMode: "b2b_sales",
     responseDepth: "short",
     playbook: {
+      ...DEFAULT_MY_PLAYBOOK,
       myServiceOffer: "AI Ops Automation ($8k)",
       hardScopeLimits: "No custom ERP builds",
       proofPoints: "Saved Acme 40% ops hours",
@@ -315,12 +328,12 @@ test("buildSalesCoPilotPrompt injects Two-Layer Playbook + Client Memory, adapti
     enabled: true,
   });
 
-  assert.match(salesPrompt, /HARD SCOPE LIMITS.*No custom ERP builds/);
+  assert.match(salesPrompt, /Scope Limitations: No custom ERP builds/);
   assert.match(salesPrompt, /Saved Acme 40% ops hours/);
   assert.match(salesPrompt, /Hiring spike in ops/);
   assert.match(salesPrompt, /Interested in Q1 rollout/);
   assert.match(salesPrompt, /NEVER RE-ASK ANSWERED FACTS/);
-  assert.match(salesPrompt, /1 refined `- Say: "\.\.\."` line/);
+  assert.match(salesPrompt, /SAY THIS/);
 
   const interviewPrompt = buildSalesCoPilotPrompt("", {
     ...DEFAULT_PRE_CALL_CONTEXT,
@@ -328,17 +341,141 @@ test("buildSalesCoPilotPrompt injects Two-Layer Playbook + Client Memory, adapti
     responseDepth: "auto",
     enabled: true,
   });
-  assert.match(interviewPrompt, /3–4 crisp, structured talking points/);
+  assert.match(interviewPrompt, /STAR/);
 });
 
 test("extractHudFromStream normalizes WRAP_UP and CONTINUE pacing signals", () => {
   const wrapUp = extractHudFromStream(
-    '- Say: "Let us lock Thursday 3 PM."\n<hud>{"phase":4,"phaseLabel":"Concrete Close","checklist":{"problem":true,"budget":true,"decisionMaker":true,"timeline":true},"keywords":["Q1 rollout"],"signal":"WRAP_UP","signalReason":"WRAP UP: Next step (proposal/demo) fix karke call end karo"}</hud>'
+    '- Say: "Let us lock Thursday 3 PM."\n<hud>{"phase":7,"phaseLabel":"Closing & Next Steps","checklist":{"problem":true,"budget":true,"decisionMaker":true,"timeline":true},"keywords":["Q1 rollout"],"signal":"WRAP_UP","signalReason":"WRAP UP: Lock next step"}</hud>'
   );
   assert.equal(wrapUp.hud?.closingSignal, "wrap_up");
+  assert.equal(wrapUp.hud?.phase, 7);
 
   const cont = extractHudFromStream(
-    '- Ask: "Who signs off on budget?"\n<hud>{"phase":2,"phaseLabel":"Discovery","checklist":{"problem":true,"budget":false,"decisionMaker":false,"timeline":false},"keywords":[],"signal":"CONTINUE","signalReason":"CONTINUE: Pehle timeline & budget confirm karo"}</hud>'
+    '- Ask: "Who signs off on budget?"\n<hud>{"phase":2,"phaseLabel":"Discovery","checklist":{"problem":true,"budget":false,"decisionMaker":false,"timeline":false},"keywords":[],"signal":"CONTINUE","signalReason":"CONTINUE: Confirm timeline & budget"}</hud>'
   );
   assert.equal(cont.hud?.closingSignal, "continue");
+});
+
+test("mergeHudState enforces monotonic 3-state ClientIntelligence across 7 stages", () => {
+  let state = createInitialHudState();
+  state = mergeHudState(state, {
+    phase: 3,
+    phaseLabel: "Problem Understanding",
+    intelligence: {
+      painPoint: "Confirmed",
+      budget: "Identified",
+      decisionMaker: "Unknown",
+      timeline: "Unknown",
+      interestLevel: "Identified",
+      serviceFit: "Unknown",
+    },
+    checklist: { problem: true, budget: false, decisionMaker: false, timeline: false },
+    keywords: [],
+    closingSignal: "continue",
+    signalReason: "Pain confirmed",
+  });
+
+  state = mergeHudState(state, {
+    phase: 5,
+    phaseLabel: "Value Proposition",
+    intelligence: {
+      painPoint: "Unknown", // should NOT downgrade Confirmed
+      budget: "Confirmed", // upgrades Identified -> Confirmed
+      decisionMaker: "Identified",
+      timeline: "Unknown",
+      interestLevel: "Unknown", // should NOT downgrade Identified
+      serviceFit: "Confirmed",
+    },
+    checklist: { problem: false, budget: true, decisionMaker: false, timeline: false },
+    keywords: [],
+    closingSignal: "push_close",
+    signalReason: "Strong fit",
+  });
+
+  assert.equal(state.phase, 5);
+  assert.equal(state.intelligence.painPoint, "Confirmed");
+  assert.equal(state.intelligence.budget, "Confirmed");
+  assert.equal(state.intelligence.decisionMaker, "Identified");
+  assert.equal(state.intelligence.interestLevel, "Identified");
+  assert.equal(state.intelligence.serviceFit, "Confirmed");
+});
+
+test("parseStructuredLiveResponse extracts SAY THIS, ASK NEXT, WHY, and ALTERNATIVE", () => {
+  const md = `**SAY THIS:**
+We can automate your weekly CSV reconciliation in three weeks.
+
+**ASK NEXT:**
+Who besides you reviews the workflow before kickoff?
+
+**WHY THIS RESPONSE?:**
+Addresses their 12-hour bottleneck directly and checks decision authority.
+
+**ALTERNATIVE RESPONSE:**
+If you prefer a smaller start, we can run a 1-week paid audit first.`;
+
+  const parsed = parseStructuredLiveResponse(md);
+  assert.match(parsed.sayThis, /automate your weekly CSV/);
+  assert.match(parsed.askNext, /Who besides you/);
+  assert.match(parsed.whyThisResponse, /12-hour bottleneck/);
+  assert.match(parsed.alternativeResponse, /1-week paid audit/);
+});
+
+test("buildRefinementPrompt and parsePostCallReport handle refinement and coaching sections", () => {
+  const refine = buildRefinementPrompt("We can build that.", "simplify");
+  assert.match(refine.systemPrompt, /simple, crystal-clear everyday English/i);
+  assert.match(refine.systemPrompt, /\*\*SAY THIS:\*\*/);
+  assert.match(refine.userMessage, /We can build that\./);
+
+  const reportMd = `## Executive Summary
+Client needs invoice automation.
+
+## Client Requirements & Technical Needs
+Must export to QuickBooks.
+
+## Pain Points & Business Impact
+12 hours/week wasted.
+
+## Budget, Authority & Timeline
+$10k budget, Q2 launch.
+
+## Objections & Concerns
+Concerned about onboarding time.
+
+## Unanswered Questions
+API rate limits.
+
+## Decisions Made
+Agreed to technical scoping call.
+
+## Commitments Made (By Me & By Client)
+Me: send scoping doc by Friday.
+
+## Next Steps
+Thursday 3 PM demo.
+
+## Follow-Up Email Draft
+Subject: Next steps for invoice automation
+Hi Priya, thanks for your time today.
+
+## Next Meeting Preparation Notes
+Prepare QuickBooks connector diagram.
+
+## Communication Coaching
+- Answer Relevance:
+  - Directly answered timeline question when asked "[Client]: How fast can we launch?".
+- Professional English:
+  - Instead of "we will do maybe 3 weeks", say "We can deliver the first milestone in 3 weeks."`;
+
+  const report = parsePostCallReport(reportMd, {
+    id: "rep-1",
+    conversationId: "conv-1",
+    clientId: "cli-1",
+    callMode: "b2b_sales",
+  });
+
+  assert.equal(report.executiveSummary, "Client needs invoice automation.");
+  assert.match(report.followUpEmail, /Subject: Next steps/);
+  assert.equal(report.coaching.answerRelevance.length, 1);
+  assert.equal(report.coaching.professionalEnglish.length, 1);
 });

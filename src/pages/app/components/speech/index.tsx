@@ -5,6 +5,11 @@ import {
   PopoverTrigger,
   PopoverContent,
   ScrollArea,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
 } from "@/components";
 import {
   HeadphonesIcon,
@@ -49,10 +54,9 @@ export const SystemAudio = (props: useSystemAudioType) => {
     preCallContext,
     setPreCallContext,
     clientMemories,
-    saveActiveClientMemory,
     selectClientMemory,
-    deleteSavedClientMemory,
     salesHudState,
+    refineActiveResponse,
     generatePostCallSummary,
     startNewConversation,
     conversation,
@@ -263,7 +267,29 @@ export const SystemAudio = (props: useSystemAudioType) => {
                     </Button>
                   )}
 
-                  {/* Summary & Email Button */}
+                  {/* Client Profile Selector Pill */}
+                  {!setupRequired && clientMemories.length > 0 && (
+                    <Select
+                      value={preCallContext.activeClientId || "none"}
+                      onValueChange={(val) =>
+                        selectClientMemory(val === "none" ? "" : val)
+                      }
+                    >
+                      <SelectTrigger className="h-6 text-[10px] px-2 w-[125px] bg-background/60">
+                        <SelectValue placeholder="Client profile" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">General Call</SelectItem>
+                        {clientMemories.map((c) => (
+                          <SelectItem key={c.id} value={c.id}>
+                            {c.clientName || c.clientCompany}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+
+                  {/* End Call & Analyze Button */}
                   {!setupRequired &&
                     !capturing &&
                     conversation.messages.length > 0 && (
@@ -273,10 +299,10 @@ export const SystemAudio = (props: useSystemAudioType) => {
                         onClick={generatePostCallSummary}
                         disabled={isAIProcessing}
                         className="h-6 text-[10px] gap-1 px-2"
-                        title="Generate Post-Call Summary & Follow-Up Email"
+                        title="End Call, Save Post-Call Report & Coaching"
                       >
                         <FileTextIcon className="w-3 h-3" />
-                        Summary & Email
+                        End Call & Analyze
                       </Button>
                     )}
 
@@ -384,10 +410,10 @@ export const SystemAudio = (props: useSystemAudioType) => {
                     {(preCallContext.enabled ||
                       salesHudState.phase > 1 ||
                       salesHudState.keywords.length > 0 ||
-                      salesHudState.checklist.problem ||
-                      salesHudState.checklist.budget ||
-                      salesHudState.checklist.decisionMaker ||
-                      salesHudState.checklist.timeline) && (
+                      salesHudState.intelligence.painPoint !== "Unknown" ||
+                      salesHudState.intelligence.budget !== "Unknown" ||
+                      salesHudState.intelligence.decisionMaker !== "Unknown" ||
+                      salesHudState.intelligence.timeline !== "Unknown") && (
                       <SalesHud state={salesHudState} />
                     )}
 
@@ -399,6 +425,7 @@ export const SystemAudio = (props: useSystemAudioType) => {
                       conversation={conversation}
                       conversationMode={conversationMode}
                       setConversationMode={setConversationMode}
+                      onRefine={refineActiveResponse}
                     />
 
                     {/* Settings Panel */}
@@ -411,10 +438,6 @@ export const SystemAudio = (props: useSystemAudioType) => {
                       setContextContent={setContextContent}
                       preCallContext={preCallContext}
                       setPreCallContext={setPreCallContext}
-                      clientMemories={clientMemories}
-                      onSaveClientMemory={saveActiveClientMemory}
-                      onSelectClientMemory={selectClientMemory}
-                      onDeleteClientMemory={deleteSavedClientMemory}
                     />
 
                     {/* Help/Keyboard Shortcuts */}
@@ -424,9 +447,9 @@ export const SystemAudio = (props: useSystemAudioType) => {
               </div>
             </ScrollArea>
 
-            {/* Quick Actions */}
+            {/* Quick Actions + Secondary Utility Actions */}
             {!setupRequired && hasResponse && (
-              <div className="flex-shrink-0 border-t border-border/50 p-2">
+              <div className="flex-shrink-0 border-t border-border/50 p-2 space-y-1.5">
                 <QuickActions
                   actions={quickActions}
                   onActionClick={handleQuickActionClick}
@@ -437,6 +460,39 @@ export const SystemAudio = (props: useSystemAudioType) => {
                   show={showQuickActions}
                   setShow={setShowQuickActions}
                 />
+                <div className="flex items-center justify-between gap-2 px-0.5">
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-5 text-[10px] px-1.5 text-muted-foreground"
+                      disabled={isAIProcessing}
+                      onClick={() => handleQuickActionClick("Fact-check")}
+                    >
+                      Fact-check
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-5 text-[10px] px-1.5 text-muted-foreground"
+                      disabled={isAIProcessing}
+                      onClick={() => handleQuickActionClick("Recap")}
+                    >
+                      Recap
+                    </Button>
+                  </div>
+                  {conversation.messages.length > 0 && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-5 text-[10px] px-1.5 text-primary"
+                      disabled={isAIProcessing}
+                      onClick={generatePostCallSummary}
+                    >
+                      End Call & Analyze
+                    </Button>
+                  )}
+                </div>
               </div>
             )}
           </div>

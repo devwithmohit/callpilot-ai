@@ -6,8 +6,10 @@ import {
   Markdown,
   Textarea,
   GetLicense,
+  CopyButton,
 } from "@/components";
-import { getConversationById } from "@/lib";
+import { getConversationById, getPostCallReportByConversationId } from "@/lib";
+import { PostCallReport } from "@/lib/sales-hud";
 import { ChatConversation } from "@/types";
 import {
   Download,
@@ -39,6 +41,9 @@ const View = () => {
   const { hasActiveLicense, supportsImages } = useApp();
   const navigate = useNavigate();
   const [messages, setMessages] = useState<ChatConversation | null>(null);
+  const [postCallReport, setPostCallReport] = useState<PostCallReport | null>(
+    null
+  );
 
   const {
     handleDeleteConfirm,
@@ -61,6 +66,12 @@ const View = () => {
     const getMessages = async () => {
       const conversation = await getConversationById(conversationId as string);
       setMessages(conversation || null);
+      if (conversationId) {
+        const report = await getPostCallReportByConversationId(conversationId).catch(
+          () => null
+        );
+        setPostCallReport(report);
+      }
     };
     getMessages();
   }, [conversationId]);
@@ -141,6 +152,75 @@ const View = () => {
         </div>
       }
     >
+      {/* Linked Post-Call Report & Follow-Up Email */}
+      {postCallReport && (
+        <Card className="p-4 mb-4 space-y-3 shadow-none border-primary/30 bg-primary/5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold">
+              Post-Call Analysis & Follow-Up
+            </h3>
+            <Badge variant="outline" className="text-[10px]">
+              {postCallReport.callMode}
+            </Badge>
+          </div>
+          {postCallReport.executiveSummary && (
+            <div className="text-xs space-y-1">
+              <p className="font-semibold text-muted-foreground uppercase text-[10px]">
+                Executive Summary
+              </p>
+              <p className="leading-relaxed">{postCallReport.executiveSummary}</p>
+            </div>
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+            {postCallReport.requirements && (
+              <div>
+                <p className="font-semibold text-muted-foreground uppercase text-[10px]">
+                  Requirements
+                </p>
+                <p className="leading-relaxed">{postCallReport.requirements}</p>
+              </div>
+            )}
+            {postCallReport.commitments && (
+              <div>
+                <p className="font-semibold text-muted-foreground uppercase text-[10px]">
+                  Commitments Made
+                </p>
+                <p className="leading-relaxed">{postCallReport.commitments}</p>
+              </div>
+            )}
+            {postCallReport.nextSteps && (
+              <div>
+                <p className="font-semibold text-muted-foreground uppercase text-[10px]">
+                  Next Steps
+                </p>
+                <p className="leading-relaxed">{postCallReport.nextSteps}</p>
+              </div>
+            )}
+            {postCallReport.objections && (
+              <div>
+                <p className="font-semibold text-muted-foreground uppercase text-[10px]">
+                  Objections
+                </p>
+                <p className="leading-relaxed">{postCallReport.objections}</p>
+              </div>
+            )}
+          </div>
+          {postCallReport.followUpEmail && (
+            <div className="rounded border border-border/60 bg-background p-3 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <p className="font-semibold text-muted-foreground uppercase text-[10px]">
+                  Follow-Up Email Draft
+                </p>
+                <CopyButton content={postCallReport.followUpEmail} />
+              </div>
+              <pre className="whitespace-pre-wrap text-xs font-sans leading-relaxed">
+                {postCallReport.followUpEmail}
+              </pre>
+            </div>
+          )}
+        </Card>
+      )}
+
       {messages?.messages.length === 0 ? (
         <Empty
           isLoading={false}
@@ -205,6 +285,9 @@ const View = () => {
                         isUser ? "-mr-1" : "-ml-1"
                       }`}
                     >
+                      {isUser && message.source
+                        ? `${message.source === "client" ? "[Client]" : "[You]"} · `
+                        : ""}
                       {moment(message.timestamp).format("hh:mm A")}
                     </Badge>
                   </div>

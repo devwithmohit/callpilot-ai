@@ -31,5 +31,12 @@ pub fn migrations() -> Vec<Migration> {
             sql: include_str!("migrations/add-client-memory.sql"),
             kind: MigrationKind::Up,
         },
+        // Migration 5: Add my_playbook, expanded client_memories columns, and post_call_reports
+        Migration {
+            version: 5,
+            description: "add_callpilot_workspace_tables",
+            sql: include_str!("migrations/add-callpilot-workspace.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }

@@ -1,6 +1,9 @@
-import { BrowserRouter as Router, Routes, Route } from "react-router-dom";
+import { HashRouter as Router, Routes, Route } from "react-router-dom";
 import {
   Dashboard,
+  Clients,
+  Playbook,
+  Insights,
   App,
   SystemPrompts,
   ViewChat,
@@ -21,6 +24,9 @@ export default function AppRoutes() {
         <Route path="/" element={<App />} />
         <Route element={<DashboardLayout />}>
           <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/clients" element={<Clients />} />
+          <Route path="/playbook" element={<Playbook />} />
+          <Route path="/insights" element={<Insights />} />
           <Route path="/chats" element={<Chats />} />
           <Route path="/system-prompts" element={<SystemPrompts />} />
           <Route path="/chats/view/:conversationId" element={<ViewChat />} />

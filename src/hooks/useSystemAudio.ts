@@ -23,6 +23,8 @@ import {
   upsertClientMemory,
   appendClientExecutionNotes,
   deleteClientMemory,
+  getMyPlaybook,
+  savePostCallReport,
 } from "@/lib";
 import { Message, MessageSource } from "@/types/completion";
 import {
@@ -34,12 +36,14 @@ import {
   SALES_PRECALL_STORAGE_KEY,
   MY_PLAYBOOK_STORAGE_KEY,
   buildSalesCoPilotPrompt,
+  buildRefinementPrompt,
   extractHudFromStream,
   mergeHudState,
   createInitialHudState,
   formatSpeakerTurn,
   formatTranscriptForSummary,
   getPostCallSummaryPrompt,
+  parsePostCallReport,
   hasMinimumSpeechEnergy,
   isAcousticEcho,
   RecentClientTurn,
@@ -153,6 +157,10 @@ export function useSystemAudio() {
     return { ...DEFAULT_PRE_CALL_CONTEXT, playbook: savedPlaybook };
   });
   const [clientMemories, setClientMemories] = useState<ClientMemoryRecord[]>([]);
+  const clientMemoriesRef = useRef<ClientMemoryRecord[]>([]);
+  useEffect(() => {
+    clientMemoriesRef.current = clientMemories;
+  }, [clientMemories]);
   const [salesHudState, setSalesHudState] = useState<SalesHudState>(
     createInitialHudState
   );
@@ -219,7 +227,7 @@ export function useSystemAudio() {
         prompt: string,
         previousMessages: Message[],
         options?: { parseHud?: boolean; source?: MessageSource }
-      ) => Promise<void>)
+      ) => Promise<string | undefined>)
     | null
   >(null);
 
@@ -371,6 +379,22 @@ export function useSystemAudio() {
       .catch((err) =>
         console.warn("Failed to load client execution memories:", err)
       );
+
+    // Load Layer 1 Playbook from SQLite
+    getMyPlaybook()
+      .then((playbook) => {
+        if (playbook && playbook.updatedAt > 0) {
+          setPreCallContext((prev) => {
+            const next = { ...prev, playbook };
+            safeLocalStorage.setItem(
+              MY_PLAYBOOK_STORAGE_KEY,
+              JSON.stringify(playbook)
+            );
+            return next;
+          });
+        }
+      })
+      .catch((err) => console.warn("Failed to load My Playbook:", err));
   }, []);
 
   // Load quick actions from localStorage on mount
@@ -578,9 +602,13 @@ export function useSystemAudio() {
                   const basePrompt = useSystemPromptRef.current
                     ? systemPromptRef.current || DEFAULT_SYSTEM_PROMPT
                     : contextContentRef.current || DEFAULT_SYSTEM_PROMPT;
+                  const activeClient = clientMemoriesRef.current.find(
+                    (c) => c.id === preCallContextRef.current.activeClientId
+                  );
                   const effectiveSystemPrompt = buildSalesCoPilotPrompt(
                     basePrompt,
-                    preCallContextRef.current
+                    preCallContextRef.current,
+                    activeClient
                   );
 
                   const previousMessages =
@@ -697,7 +725,20 @@ export function useSystemAudio() {
 
     const [namePart, ...companyParts] = rawName.split(/[-–—@]/);
     const id = current.activeClientId || `client_${Date.now()}`;
+    const existing = clientMemoriesRef.current.find((c) => c.id === id);
     const saved = await upsertClientMemory({
+      website: "",
+      industry: "",
+      clientRole: "",
+      initialContext: "",
+      clientRequirements: "",
+      budgetInfo: "",
+      decisionAuthority: "",
+      previousObjections: "",
+      clientInterests: "",
+      myPreviousCommitments: "",
+      lastConversationSummary: "",
+      ...(existing || {}),
       id,
       clientName: (namePart || rawName).trim(),
       clientCompany: companyParts.join("-").trim() || rawName,
@@ -790,9 +831,13 @@ export function useSystemAudio() {
     const basePrompt = useSystemPrompt
       ? systemPrompt || DEFAULT_SYSTEM_PROMPT
       : contextContent || DEFAULT_SYSTEM_PROMPT;
+    const activeClient = clientMemoriesRef.current.find(
+      (c) => c.id === preCallContextRef.current.activeClientId
+    );
     const effectiveSystemPrompt = buildSalesCoPilotPrompt(
       basePrompt,
-      preCallContextRef.current
+      preCallContextRef.current,
+      activeClient
     );
 
     // Include the most recent transcription in conversation history if it exists
@@ -984,10 +1029,12 @@ export function useSystemAudio() {
             title: prev.title || generateConversationTitle(transcription),
           }));
         }
+        return responseToStore || undefined;
       } catch (err) {
         if (activeRequestIdRef.current === requestId) {
           setError("Failed to get AI response");
         }
+        return undefined;
       } finally {
         if (activeRequestIdRef.current === requestId) {
           setIsAIProcessing(false);
@@ -1002,6 +1049,70 @@ export function useSystemAudio() {
     processWithAIRef.current = processWithAI;
   }, [processWithAI]);
 
+  const refineActiveResponse = useCallback(
+    async (kind: "shorter" | "natural" | "confident" | "simplify") => {
+      const currentSuggestion =
+        lastAIResponse ||
+        conversation.messages.find((m) => m.role === "assistant")?.content ||
+        "";
+      if (!currentSuggestion.trim()) {
+        setError("No active suggestion to refine.");
+        return;
+      }
+
+      const requestId = ++activeRequestIdRef.current;
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      try {
+        setIsAIProcessing(true);
+        setError("");
+        setLastAIResponse("");
+
+        const usePluelyAPI = await shouldUsePluelyAPI();
+        let provider = null;
+        if (!usePluelyAPI) {
+          provider = allAiProviders.find(
+            (p) => p.id === selectedAIProvider.provider
+          );
+          if (!provider) {
+            setError("Please select an AI provider and model in settings.");
+            return;
+          }
+        }
+
+        const refinementPrompt = buildRefinementPrompt(currentSuggestion, kind);
+        let fullResponse = "";
+
+        for await (const chunk of fetchAIResponse({
+          provider: usePluelyAPI ? undefined : provider ?? undefined,
+          selectedProvider: selectedAIProvider,
+          systemPrompt: refinementPrompt.systemPrompt,
+          history: [],
+          userMessage: refinementPrompt.userMessage,
+          imagesBase64: [],
+          signal: controller.signal,
+          maxTokens: 280,
+          skipResponseSettings: true,
+        })) {
+          if (activeRequestIdRef.current !== requestId) return;
+          fullResponse += chunk;
+          const parsed = extractHudFromStream(fullResponse);
+          setLastAIResponse(parsed.cleanMarkdown || fullResponse);
+        }
+      } catch (err: any) {
+        if (activeRequestIdRef.current === requestId) {
+          setError(err?.message || "Failed to refine suggestion");
+        }
+      } finally {
+        if (activeRequestIdRef.current === requestId) {
+          setIsAIProcessing(false);
+        }
+      }
+    },
+    [lastAIResponse, conversation.messages, allAiProviders, selectedAIProvider]
+  );
+
   const generatePostCallSummary = useCallback(async () => {
     if (conversation.messages.length === 0) {
       setError("No call transcript available to summarize.");
@@ -1012,18 +1123,37 @@ export function useSystemAudio() {
     const transcriptText = formatTranscriptForSummary(chronological);
 
     const preCall = preCallContextRef.current;
+    const activeClient = clientMemoriesRef.current.find(
+      (c) => c.id === preCall.activeClientId
+    );
     const preCallDetails = [
-      preCall.playbook?.myServiceOffer &&
-        `Service/Offer: ${preCall.playbook.myServiceOffer}`,
-      preCall.playbook?.hardScopeLimits &&
-        `Hard Scope Limits: ${preCall.playbook.hardScopeLimits}`,
-      preCall.serviceOffer && `Service/Offer: ${preCall.serviceOffer}`,
-      preCall.pricingRange && `Pricing Range: ${preCall.pricingRange}`,
-      preCall.clientNameCompany && `Client/Company: ${preCall.clientNameCompany}`,
-      preCall.whyWeReachedOut && `Why We Reached Out: ${preCall.whyWeReachedOut}`,
-      preCall.clientPainPoints && `Researched Pain Points: ${preCall.clientPainPoints}`,
-      preCall.callObjective && `Call Goal: ${preCall.callObjective}`,
-      preCall.clientExecutionNotes &&
+      preCall.playbook?.servicesOffered &&
+        `Services Offered: ${preCall.playbook.servicesOffered}`,
+      preCall.playbook?.scopeLimitations &&
+        `Scope Limitations: ${preCall.playbook.scopeLimitations}`,
+      preCall.playbook?.neverPromiseClaims &&
+        `Never Promise: ${preCall.playbook.neverPromiseClaims}`,
+      activeClient &&
+        `Client: ${activeClient.clientName} (${activeClient.clientCompany})`,
+      activeClient?.whyWeReachedOut &&
+        `Why We Reached Out: ${activeClient.whyWeReachedOut}`,
+      activeClient?.clientPainPoints &&
+        `Known Pain Points: ${activeClient.clientPainPoints}`,
+      activeClient?.callGoal && `Call Goal: ${activeClient.callGoal}`,
+      !activeClient && preCall.serviceOffer && `Service/Offer: ${preCall.serviceOffer}`,
+      !activeClient && preCall.pricingRange && `Pricing Range: ${preCall.pricingRange}`,
+      !activeClient &&
+        preCall.clientNameCompany &&
+        `Client/Company: ${preCall.clientNameCompany}`,
+      !activeClient &&
+        preCall.whyWeReachedOut &&
+        `Why We Reached Out: ${preCall.whyWeReachedOut}`,
+      !activeClient &&
+        preCall.clientPainPoints &&
+        `Researched Pain Points: ${preCall.clientPainPoints}`,
+      !activeClient && preCall.callObjective && `Call Goal: ${preCall.callObjective}`,
+      !activeClient &&
+        preCall.clientExecutionNotes &&
         `Prior Execution Notes: ${preCall.clientExecutionNotes}`,
     ]
       .filter(Boolean)
@@ -1037,33 +1167,52 @@ export function useSystemAudio() {
       : summaryBase;
 
     setIsPopoverOpen(true);
-    await processWithAI(
-      `Generate the post-call summary and follow-up email for this call:\n\n${transcriptText}`,
+    const summaryMarkdown = await processWithAI(
+      `Generate the post-call summary, follow-up email, and evidence-based communication coaching for this call:\n\n${transcriptText}`,
       summarySystemPrompt,
       [],
       { parseHud: false }
     );
 
-    // Auto-append takeaway note to Layer 2 Client Execution Memory in SQLite
-    if (preCall.activeClientId) {
-      const dateStamp = new Date().toISOString().slice(0, 10);
-      const lastCue = salesHudState.signalReason || "Call completed";
-      const noteEntry = `[${dateStamp}] Phase ${salesHudState.phase} (${salesHudState.phaseLabel}) — ${lastCue}`;
-      const updated = await appendClientExecutionNotes(
-        preCall.activeClientId,
-        noteEntry
-      ).catch(() => null);
-      if (updated) {
-        updatePreCallContext({
-          ...preCallContextRef.current,
-          clientExecutionNotes: updated.clientExecutionNotes,
-        });
-        listClientMemories()
-          .then((records) => setClientMemories(records))
-          .catch(() => {});
+    if (summaryMarkdown) {
+      const report = parsePostCallReport(summaryMarkdown, {
+        id: `report_${Date.now()}`,
+        conversationId: conversation.id,
+        clientId: preCall.activeClientId || "",
+        callMode: preCall.callMode ?? "universal",
+      });
+      await savePostCallReport(report).catch((err) =>
+        console.warn("Failed to save post-call report:", err)
+      );
+
+      // Auto-append takeaway note and structured fields to Layer 2 Client Execution Memory in SQLite
+      if (preCall.activeClientId) {
+        const dateStamp = new Date().toISOString().slice(0, 10);
+        const lastCue = salesHudState.signalReason || "Call completed";
+        const noteEntry = `[${dateStamp}] Stage ${salesHudState.phase} (${salesHudState.phaseLabel}) — ${lastCue}`;
+        const updated = await appendClientExecutionNotes(
+          preCall.activeClientId,
+          noteEntry,
+          {
+            lastConversationSummary:
+              report.executiveSummary || undefined,
+            previousObjections: report.objections || undefined,
+            myPreviousCommitments: report.commitments || undefined,
+          }
+        ).catch(() => null);
+        if (updated) {
+          updatePreCallContext({
+            ...preCallContextRef.current,
+            clientExecutionNotes: updated.clientExecutionNotes,
+          });
+          listClientMemories()
+            .then((records) => setClientMemories(records))
+            .catch(() => {});
+        }
       }
     }
   }, [
+    conversation.id,
     conversation.messages,
     processWithAI,
     salesHudState.phase,
@@ -1164,9 +1313,13 @@ export function useSystemAudio() {
         const basePrompt = useSystemPromptRef.current
           ? systemPromptRef.current || DEFAULT_SYSTEM_PROMPT
           : contextContentRef.current || DEFAULT_SYSTEM_PROMPT;
+        const activeClient = clientMemoriesRef.current.find(
+          (c) => c.id === preCallContextRef.current.activeClientId
+        );
         const effectiveSystemPrompt = buildSalesCoPilotPrompt(
           basePrompt,
-          preCallContextRef.current
+          preCallContextRef.current,
+          activeClient
         );
         const previousMessages = conversationMessagesRef.current.map((msg) => ({
           role: msg.role,
@@ -1507,6 +1660,7 @@ export function useSystemAudio() {
     selectClientMemory,
     deleteSavedClientMemory,
     salesHudState,
+    refineActiveResponse,
     generatePostCallSummary,
     startNewConversation,
     // Window resize
