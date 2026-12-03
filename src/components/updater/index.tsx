@@ -50,7 +50,10 @@ export const Updater = () => {
   const { resizeWindow } = useWindowResize();
 
   const checkForUpdates = async () => {
-    if (!UPDATER_ENABLED) {
+    const strictLocal =
+      typeof localStorage !== "undefined" &&
+      localStorage.getItem("callpilot_strict_local_only") === "true";
+    if (!UPDATER_ENABLED || strictLocal) {
       setUpdateState("uptodate");
       return;
     }

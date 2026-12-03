@@ -13,7 +13,7 @@ import {
   getPostCallReportByConversationId,
   appendClientExecutionNotes,
 } from "@/lib";
-import { PostCallReport } from "@/lib/sales-hud";
+import { extractUserCommitments, PostCallReport } from "@/lib/sales-hud";
 import { ChatConversation } from "@/types";
 import {
   Download,
@@ -276,7 +276,9 @@ const View = () => {
                     {
                       lastConversationSummary: postCallReport.executiveSummary,
                       previousObjections: postCallReport.objections,
-                      myPreviousCommitments: postCallReport.commitments,
+                      myPreviousCommitments: extractUserCommitments(
+                        postCallReport.commitments
+                      ),
                       followUpActions: postCallReport.nextSteps,
                     }
                   );

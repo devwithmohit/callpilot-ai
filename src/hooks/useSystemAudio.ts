@@ -45,7 +45,9 @@ import {
   MY_PLAYBOOK_STORAGE_KEY,
   buildSalesCoPilotPrompt,
   buildRefinementPrompt,
+  buildLiveHistoryWindow,
   extractHudFromStream,
+  extractUserCommitments,
   mergeHudState,
   createInitialHudState,
   formatSpeakerTurn,
@@ -186,11 +188,26 @@ export function useSystemAudio() {
   const [liveResearchRecords, setLiveResearchRecords] = useState<
     ResearchRecord[]
   >([]);
-  const [pauseSuggestions, setPauseSuggestions] = useState<boolean>(false);
+  const [pauseSuggestions, setPauseSuggestionsState] = useState<boolean>(false);
   const pauseSuggestionsRef = useRef<boolean>(false);
-  useEffect(() => {
-    pauseSuggestionsRef.current = pauseSuggestions;
-  }, [pauseSuggestions]);
+  const researchAbortRef = useRef<AbortController | null>(null);
+
+  const setPauseSuggestions = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      setPauseSuggestionsState((prev) => {
+        const resolved = typeof next === "function" ? next(prev) : next;
+        pauseSuggestionsRef.current = resolved;
+        if (resolved) {
+          activeRequestIdRef.current += 1;
+          abortControllerRef.current?.abort();
+          abortControllerRef.current = null;
+          setIsAIProcessing(false);
+        }
+        return resolved;
+      });
+    },
+    []
+  );
   const activeInteractionsRef = useRef<ClientInteraction[]>([]);
   const activeCommitmentsRef = useRef<ClientCommitment[]>([]);
   const liveResearchRecordsRef = useRef<ResearchRecord[]>([]);
@@ -428,10 +445,62 @@ export function useSystemAudio() {
         }
       })
       .catch((err) => console.warn("Failed to load My Playbook:", err));
+
+    // Real-time cross-window sync for Playbook & Client Profiles
+    let unlistenDataSync: (() => void) | undefined;
+    listen<{ scope?: string }>("callpilot:data-updated", (event) => {
+      const scope = event.payload?.scope;
+      if (scope === "playbook") {
+        getMyPlaybook()
+          .then((playbook) => {
+            setPreCallContext((prev) => ({ ...prev, playbook }));
+          })
+          .catch(() => {});
+      } else if (scope === "client") {
+        listClientMemories()
+          .then((records) => setClientMemories(records))
+          .catch(() => {});
+        const saved = safeLocalStorage.getItem(SALES_PRECALL_STORAGE_KEY);
+        if (saved) {
+          try {
+            const parsed = JSON.parse(saved);
+            setPreCallContext((prev) => ({ ...prev, ...parsed }));
+          } catch {}
+        }
+      }
+    })
+      .then((fn) => {
+        unlistenDataSync = fn;
+      })
+      .catch(() => {});
+
+    const handleStorageSync = (e: StorageEvent) => {
+      if (e.key === MY_PLAYBOOK_STORAGE_KEY && e.newValue) {
+        try {
+          const playbook = JSON.parse(e.newValue);
+          setPreCallContext((prev) => ({ ...prev, playbook }));
+        } catch {}
+      } else if (e.key === SALES_PRECALL_STORAGE_KEY && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue);
+          setPreCallContext((prev) => ({ ...prev, ...parsed }));
+        } catch {}
+      }
+    };
+    window.addEventListener("storage", handleStorageSync);
+
+    return () => {
+      unlistenDataSync?.();
+      window.removeEventListener("storage", handleStorageSync);
+    };
   }, []);
 
   // Load Layer 3 targeted interactions, commitments, and Pre-Call Brief when activeClientId changes
   useEffect(() => {
+    researchAbortRef.current?.abort();
+    researchAbortRef.current = null;
+    setLiveResearchRecords([]);
+
     const clientId = preCallContext.activeClientId;
     if (!clientId) {
       activeInteractionsRef.current = [];
@@ -620,7 +689,7 @@ export function useSystemAudio() {
               }
 
               const cleanedClient = transcription.trim();
-              if (cleanedClient.length >= 10) {
+              if (cleanedClient.length > 0) {
                 const now = Date.now();
                 recentClientTurnsRef.current = [
                   ...recentClientTurnsRef.current.filter(
@@ -693,14 +762,30 @@ export function useSystemAudio() {
                   }
 
                   if (plan.shouldRunWebResearch) {
+                    researchAbortRef.current?.abort();
+                    const resController = new AbortController();
+                    researchAbortRef.current = resController;
+                    const expectedClientId = activeClient?.id || "";
+
                     runSelectiveWebResearch({
                       query: mergedClientText,
                       client: activeClient,
+                      signal: resController.signal,
                     })
                       .then((recs) => {
+                        if (
+                          resController.signal.aborted ||
+                          (preCallContextRef.current.activeClientId || "") !==
+                            expectedClientId
+                        ) {
+                          return;
+                        }
                         if (recs.length > 0) {
                           setLiveResearchRecords((prev) =>
-                            [...recs, ...prev].slice(0, 6)
+                            [
+                              ...recs,
+                              ...prev.filter((p) => p.clientId === expectedClientId),
+                            ].slice(0, 6)
                           );
                           recs.forEach((r) =>
                             saveResearchRecord(r).catch(() => {})
@@ -759,11 +844,10 @@ export function useSystemAudio() {
                     }
                   );
 
-                  const previousMessages =
-                    conversationMessagesRef.current.map((msg) => ({
-                      role: msg.role,
-                      content: msg.content,
-                    }));
+                  const previousMessages = buildLiveHistoryWindow(
+                    conversationMessagesRef.current,
+                    12
+                  );
 
                   processWithAIRef.current?.(
                     attributedClientText,
@@ -847,7 +931,11 @@ export function useSystemAudio() {
 
   const updatePreCallContext = useCallback((next: PreCallContext) => {
     if (next.callMode !== preCallContextRef.current.callMode) {
-      setSalesHudState(createInitialHudState());
+      researchAbortRef.current?.abort();
+    researchAbortRef.current = null;
+    setLiveResearchRecords([]);
+    setLiveSignals([]);
+    setSalesHudState(createInitialHudState());
     }
     setPreCallContext(next);
     preCallContextRef.current = next;
@@ -982,39 +1070,56 @@ export function useSystemAudio() {
     const activeClient = clientMemoriesRef.current.find(
       (c) => c.id === preCallContextRef.current.activeClientId
     );
+    let latestResearch = liveResearchRecordsRef.current;
     if (action === "Research This Question" && lastTranscription.trim()) {
+      researchAbortRef.current?.abort();
+      const resController = new AbortController();
+      researchAbortRef.current = resController;
       const recs = await runSelectiveWebResearch({
         query: lastTranscription,
         client: activeClient,
+        signal: resController.signal,
       }).catch(() => []);
-      if (recs.length > 0) {
-        setLiveResearchRecords((prev) => [...recs, ...prev].slice(0, 6));
+      if (recs.length > 0 && !resController.signal.aborted) {
+        latestResearch = [...recs, ...latestResearch].slice(0, 6);
+        setLiveResearchRecords(latestResearch);
         recs.forEach((r) => saveResearchRecord(r).catch(() => {}));
       }
     }
+    const webResearchContext =
+      latestResearch.length > 0
+        ? `VERIFIED WEB RESEARCH REFERENCES:\n${latestResearch
+            .slice(0, 3)
+            .map(
+              (r) =>
+                `- ${r.sourceTitle} (${r.sourceUrl}): ${r.supportingEvidence.slice(0, 200)}`
+            )
+            .join("\n")}`
+        : undefined;
+
     const effectiveSystemPrompt = buildSalesCoPilotPrompt(
       basePrompt,
       preCallContextRef.current,
-      activeClient
+      activeClient,
+      { webResearchContext }
     );
 
-    // Include the most recent transcription in conversation history if it exists
+    // Include the most recent transcription in conversation history if it exists (newest-first at [0])
     let updatedMessages = [...conversation.messages];
 
     if (lastTranscription && lastTranscription.trim()) {
-      const lastMessage = updatedMessages[updatedMessages.length - 1];
-      // Only add if it's not already the last message
-      if (!lastMessage || lastMessage.content !== lastTranscription) {
+      const newestMessage = updatedMessages[0];
+      if (!newestMessage || newestMessage.content !== lastTranscription) {
         const timestamp = Date.now();
         const userMessage = {
           id: generateMessageId("user", timestamp),
           role: "user" as const,
+          source: "client" as const,
           content: lastTranscription,
           timestamp,
         };
-        updatedMessages.push(userMessage);
+        updatedMessages = [userMessage, ...updatedMessages];
 
-        // Update conversation state with the latest transcription
         setConversation((prev) => ({
           ...prev,
           messages: [userMessage, ...prev.messages],
@@ -1024,9 +1129,7 @@ export function useSystemAudio() {
       }
     }
 
-    const previousMessages = updatedMessages.map((msg) => {
-      return { role: msg.role, content: msg.content };
-    });
+    const previousMessages = buildLiveHistoryWindow(updatedMessages, 12);
 
     await processWithAI(action, effectiveSystemPrompt, previousMessages);
   };
@@ -1348,6 +1451,7 @@ export function useSystemAudio() {
         const dateStamp = new Date().toISOString().slice(0, 10);
         const lastCue = salesHudState.signalReason || "Call completed";
         const noteEntry = `[${dateStamp}] Stage ${salesHudState.phase} (${salesHudState.phaseLabel}) — ${lastCue}`;
+        const userOnlyCommitments = extractUserCommitments(report.commitments);
         const updated = await appendClientExecutionNotes(
           preCall.activeClientId,
           noteEntry,
@@ -1355,7 +1459,7 @@ export function useSystemAudio() {
             lastConversationSummary:
               report.executiveSummary || undefined,
             previousObjections: report.objections || undefined,
-            myPreviousCommitments: report.commitments || undefined,
+            myPreviousCommitments: userOnlyCommitments || undefined,
           }
         ).catch(() => null);
         if (updated) {
@@ -1410,7 +1514,11 @@ export function useSystemAudio() {
         createdAt: 0,
         updatedAt: 0,
       });
-      setSalesHudState(createInitialHudState());
+      researchAbortRef.current?.abort();
+    researchAbortRef.current = null;
+    setLiveResearchRecords([]);
+    setLiveSignals([]);
+    setSalesHudState(createInitialHudState());
       recentClientTurnsRef.current = [];
       pendingClientChunksRef.current = [];
 
@@ -1688,6 +1796,10 @@ export function useSystemAudio() {
     setIsAIProcessing(false);
     setIsPopoverOpen(false);
     setUseSystemPrompt(true);
+    researchAbortRef.current?.abort();
+    researchAbortRef.current = null;
+    setLiveResearchRecords([]);
+    setLiveSignals([]);
     setSalesHudState(createInitialHudState());
   }, [runSerializedSave]);
 

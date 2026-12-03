@@ -29,6 +29,7 @@ import {
   UsersIcon,
 } from "lucide-react";
 import moment from "moment";
+import { PLAYBOOK_FIELDS } from "../playbook";
 import { invoke } from "@tauri-apps/api/core";
 
 export default function Dashboard() {
@@ -76,7 +77,7 @@ export default function Dashboard() {
 
   const handleStartLiveSession = async () => {
     try {
-      await invoke("toggle_dashboard");
+      await invoke("show_main_window", { hideDashboard: true });
     } catch {
       navigate("/");
     }
@@ -116,7 +117,9 @@ export default function Dashboard() {
               <span>Playbook Readiness</span>
               <BookOpenIcon className="w-4 h-4 text-primary" />
             </div>
-            <p className="text-xl font-bold">{playbookFilled} / 18</p>
+            <p className="text-xl font-bold">
+              {playbookFilled} / {PLAYBOOK_FIELDS.length}
+            </p>
             <Link
               to="/playbook"
               className="text-[11px] text-primary hover:underline inline-flex items-center gap-1"

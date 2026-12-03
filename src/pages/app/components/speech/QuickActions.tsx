@@ -99,16 +99,7 @@ export const QuickActions = ({
               )}
             >
               {action}
-              {!isManaging && hiddenCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowAll((prev) => !prev)}
-              className="inline-flex items-center px-2 py-1 rounded-full text-[10px] font-medium border border-border/50 text-muted-foreground hover:text-foreground"
-            >
-              {showAll ? "Less" : `+${hiddenCount} more`}
-            </button>
-          )}
-          {isManaging && (
+              {isManaging && (
                 <button
                   type="button"
                   onClick={(e) => {

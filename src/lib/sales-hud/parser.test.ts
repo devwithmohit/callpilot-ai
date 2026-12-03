@@ -6,10 +6,12 @@ import {
   createInitialHudState,
   parseStructuredLiveResponse,
   parsePostCallReport,
+  extractUserCommitments,
 } from "./parser.ts";
 import {
   buildSalesCoPilotPrompt,
   buildRefinementPrompt,
+  buildLiveHistoryWindow,
   formatSpeakerTurn,
   formatTranscriptForSummary,
   getPostCallSummaryPrompt,
@@ -479,4 +481,22 @@ Prepare QuickBooks connector diagram.
   assert.match(report.followUpEmail, /Subject: Next steps/);
   assert.equal(report.coaching.answerRelevance.length, 1);
   assert.equal(report.coaching.professionalEnglish.length, 1);
+});
+
+test("buildLiveHistoryWindow caps at 12 turns chronologically and extractUserCommitments isolates user items", () => {
+  const newestFirst = Array.from({ length: 15 }, (_, idx) => ({
+    role: (idx % 2 === 0 ? "user" : "assistant") as "user" | "assistant",
+    content: `turn-${15 - idx}`,
+  }));
+  const window = buildLiveHistoryWindow(newestFirst, 12);
+  assert.equal(window.length, 13); // 1 omitted note + 12 turns
+  assert.match(window[0].content, /3 earlier turns omitted/);
+  assert.equal(window[1].content, "turn-4");
+  assert.equal(window[12].content, "turn-15");
+
+  const userOnly = extractUserCommitments(
+    "- **My Commitments:** Send architecture doc by Friday.\n- **Client Commitments:** Share sandbox API key."
+  );
+  assert.equal(userOnly, "Send architecture doc by Friday.");
+  assert.ok(!userOnly.includes("sandbox API key"));
 });

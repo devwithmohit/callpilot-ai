@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { PageLayout } from "@/layouts";
 import {
@@ -37,6 +37,7 @@ import {
   upsertClientMemory,
 } from "@/lib";
 import {
+  buildSafeIndustryQuery,
   generatePreCallBrief,
   parseImportedFile,
   runSelectiveWebResearch,
@@ -68,6 +69,7 @@ import {
 } from "lucide-react";
 import moment from "moment";
 import { invoke } from "@tauri-apps/api/core";
+import { emit } from "@tauri-apps/api/event";
 
 const EMPTY_CLIENT: Omit<ClientMemoryRecord, "id" | "updatedAt"> = {
   clientName: "",
@@ -168,6 +170,10 @@ export default function Clients() {
 
   // Review-before-save Omnichannel Import state
   const [pendingImports, setPendingImports] = useState<ImportedInteractionItem[]>([]);
+  const [importSourceOverride, setImportSourceOverride] = useState<
+    "auto" | InteractionSourceType
+  >("auto");
+  const selectionGenRef = useRef(0);
   const [noteSourceType, setNoteSourceType] =
     useState<InteractionSourceType>("manual_note");
   const [noteSender, setNoteSender] = useState("");
@@ -199,6 +205,7 @@ export default function Clients() {
   };
 
   const loadClientScopedData = async (clientId: string) => {
+    const gen = ++selectionGenRef.current;
     if (!clientId) {
       setInteractions([]);
       setOpportunities([]);
@@ -212,6 +219,7 @@ export default function Clients() {
       listClientCommitments(clientId).catch(() => []),
       listDraftMessages(clientId).catch(() => []),
     ]);
+    if (selectionGenRef.current !== gen) return;
     setInteractions(ints);
     setOpportunities(opps);
     setCommitments(comms);
@@ -264,6 +272,7 @@ export default function Clients() {
       await loadClients();
       setSelectedId(saved.id);
       await loadClientScopedData(saved.id);
+      emit("callpilot:data-updated", { scope: "client" }).catch(() => {});
     } finally {
       setSaving(false);
     }
@@ -302,8 +311,9 @@ export default function Clients() {
     };
     safeLocalStorage.setItem(SALES_PRECALL_STORAGE_KEY, JSON.stringify(next));
     setActiveOverlayClientId(client.id);
+    emit("callpilot:data-updated", { scope: "client" }).catch(() => {});
     if (openOverlay) {
-      await invoke("toggle_dashboard").catch(() => {});
+      await invoke("show_main_window", { hideDashboard: true }).catch(() => {});
     }
   };
 
@@ -314,7 +324,10 @@ export default function Clients() {
     const files = Array.from(e.target.files);
     const staged: ImportedInteractionItem[] = [];
     for (const file of files) {
-      const parsedItems = await parseImportedFile(file);
+      const parsedItems = await parseImportedFile(
+        file,
+        importSourceOverride === "auto" ? undefined : importSourceOverride
+      );
       staged.push(...parsedItems);
     }
     setPendingImports((prev) => [...prev, ...staged]);
@@ -393,19 +406,17 @@ export default function Clients() {
 
   const handleIndustryResearch = async () => {
     if (!selectedId) return;
-    const query = [form.industry, form.businessModel, form.clientRequirements]
-      .filter(Boolean)
-      .join(" ");
-    if (!query.trim()) return;
+    const clientObj: ClientMemoryRecord = {
+      ...form,
+      id: selectedId,
+      updatedAt: Date.now(),
+    };
+    const safeQuery = buildSafeIndustryQuery(clientObj);
+    if (!safeQuery.trim()) return;
     setResearching(true);
     try {
-      const clientObj: ClientMemoryRecord = {
-        ...form,
-        id: selectedId,
-        updatedAt: Date.now(),
-      };
       const recs = await runSelectiveWebResearch({
-        query,
+        query: safeQuery,
         client: clientObj,
       });
       setResearchResults(recs);
@@ -824,20 +835,40 @@ export default function Clients() {
                   <div className="text-xs">
                     <p className="font-semibold">Omnichannel File Import</p>
                     <p className="text-muted-foreground text-[11px]">
-                      WhatsApp .txt, Email .eml/.txt, LinkedIn, .md, .pdf, and .docx (reviewed before saving)
+                      LinkedIn .csv, WhatsApp .txt, Email .eml/.txt, .md, .pdf, and .docx (reviewed before saving)
                     </p>
                   </div>
-                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-primary text-primary-foreground text-xs font-medium cursor-pointer">
-                    <FileUpIcon className="w-3.5 h-3.5" />
-                    Choose Files
-                    <input
-                      type="file"
-                      multiple
-                      accept=".txt,.md,.eml,.pdf,.docx"
-                      className="hidden"
-                      onChange={handleFileImportPreview}
-                    />
-                  </label>
+                  <div className="flex items-center gap-2">
+                    <Select
+                      value={importSourceOverride}
+                      onValueChange={(v) =>
+                        setImportSourceOverride(v as "auto" | InteractionSourceType)
+                      }
+                    >
+                      <SelectTrigger className="h-8 w-36 text-xs">
+                        <SelectValue placeholder="Source type" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="auto">Auto-detect</SelectItem>
+                        <SelectItem value="linkedin">LinkedIn</SelectItem>
+                        <SelectItem value="whatsapp">WhatsApp</SelectItem>
+                        <SelectItem value="email">Email</SelectItem>
+                        <SelectItem value="meeting_note">Meeting Notes</SelectItem>
+                        <SelectItem value="imported_doc">Document</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-primary text-primary-foreground text-xs font-medium cursor-pointer">
+                      <FileUpIcon className="w-3.5 h-3.5" />
+                      Choose Files
+                      <input
+                        type="file"
+                        multiple
+                        accept=".txt,.md,.eml,.csv,.pdf,.docx"
+                        className="hidden"
+                        onChange={handleFileImportPreview}
+                      />
+                    </label>
+                  </div>
                 </div>
 
                 {/* Review-before-save Extracted Preview */}

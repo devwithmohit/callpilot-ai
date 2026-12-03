@@ -424,3 +424,23 @@ export function parsePostCallReport(
     createdAt: meta.createdAt ?? Date.now(),
   };
 }
+
+/**
+ * Extracts only user-owned commitments ("My Commitments") from the combined
+ * Commitments section so Client Commitments are never mixed into myPreviousCommitments.
+ */
+export function extractUserCommitments(commitmentsText: string): string {
+  const text = (commitmentsText || "").trim();
+  if (!text) return "";
+
+  const myMatch = text.match(
+    /[-*]?\s*\*{0,2}My Commitments:?\*{0,2}\s*([\s\S]*?)(?=\n\s*[-*]?\s*\*{0,2}Client Commitments:?|$)/i
+  );
+  if (myMatch && myMatch[1]) {
+    const cleaned = myMatch[1].trim();
+    if (/^(none|not discussed|n\/a)\.?$/i.test(cleaned)) return "";
+    return cleaned;
+  }
+
+  return "";
+}

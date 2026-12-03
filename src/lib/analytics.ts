@@ -1,34 +1,33 @@
 import { PostHog } from "tauri-plugin-posthog-api";
+import { STORAGE_KEYS } from "@/config/constants";
+import { safeLocalStorage } from "./storage";
 
-/**
- * Event names for tracking
- */
 export const ANALYTICS_EVENTS = {
-  // App Lifecycle
   APP_STARTED: "app_started",
-  // License Events
   GET_LICENSE: "get_license",
 } as const;
 
-/**
- * Capture an analytics event
- */
+export function isTelemetryAllowed(): boolean {
+  if (safeLocalStorage.getItem(STORAGE_KEYS.STRICT_LOCAL_ONLY) === "true") {
+    return false;
+  }
+  return safeLocalStorage.getItem(STORAGE_KEYS.TELEMETRY_OPT_IN) === "true";
+}
+
 export const captureEvent = async (
   eventName: string,
   properties?: Record<string, any>
 ) => {
+  if (!isTelemetryAllowed()) return;
   try {
     await PostHog.capture(eventName, properties || {});
   } catch (error) {
-    // Silently fail - we don't want analytics to break the app
     console.debug("Analytics event failed:", eventName, error);
   }
 };
 
-/**
- * Track app initialization
- */
 export const trackAppStart = async (appVersion: string, instanceId: string) => {
+  if (!isTelemetryAllowed()) return;
   await captureEvent(ANALYTICS_EVENTS.APP_STARTED, {
     app_version: appVersion,
     platform: navigator.platform,

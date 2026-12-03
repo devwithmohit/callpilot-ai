@@ -38,7 +38,12 @@ function getDepthInstructions(mode: CallMode, depth: ResponseDepth): string {
 function buildPlaybookLines(playbook?: MyPlaybook, preCall?: PreCallContext): string[] {
   const lines: string[] = [];
   const push = (label: string, val?: string) => {
-    if (val && val.trim()) lines.push(`- ${label}: ${val.trim()}`);
+    if (val && val.trim()) {
+      const trimmed = val.trim();
+      lines.push(
+        `- ${label}: ${trimmed.length > 260 ? `${trimmed.slice(0, 257)}...` : trimmed}`
+      );
+    }
   };
 
   push("Professional Introduction", playbook?.professionalIntro);
@@ -81,7 +86,12 @@ function buildClientMemoryLines(
 ): string[] {
   const lines: string[] = [];
   const push = (label: string, val?: string) => {
-    if (val && val.trim()) lines.push(`- ${label}: ${val.trim()}`);
+    if (val && val.trim()) {
+      const trimmed = val.trim();
+      lines.push(
+        `- ${label}: ${trimmed.length > 260 ? `${trimmed.slice(0, 257)}...` : trimmed}`
+      );
+    }
   };
 
   if (activeClient) {
@@ -237,7 +247,8 @@ Based ONLY on the call transcript and pre-call context provided, produce a struc
 (Concrete agreements or decisions reached, or "Not discussed")
 
 ## Commitments From Both Sides
-(Specific deliverables, actions, or dates promised by You and by Client, or "Not discussed")
+- **My Commitments:** <Specific deliverables, actions, or dates promised by You, or "None">
+- **Client Commitments:** <Specific deliverables, actions, or dates promised by Client, or "None">
 
 ## Recommended Next Steps
 (2–3 concrete, low-friction next actions)
@@ -479,10 +490,38 @@ export function sanitizeSttTranscript(raw: string): string {
   return collapsed;
 }
 
+/**
+ * Builds a token-budgeted chronological history window from newest-first messages.
+ */
+export function buildLiveHistoryWindow<
+  T extends { role: "user" | "system" | "assistant"; content: string }
+>(
+  newestFirstMessages: T[],
+  maxTurns = 12
+): Array<{ role: "user" | "system" | "assistant"; content: string }> {
+  if (!newestFirstMessages || newestFirstMessages.length === 0) return [];
+  const recentChronological = newestFirstMessages
+    .slice(0, maxTurns)
+    .reverse()
+    .map((m) => ({ role: m.role, content: m.content }));
+  if (newestFirstMessages.length > maxTurns) {
+    const omitted = newestFirstMessages.length - maxTurns;
+    return [
+      {
+        role: "system" as const,
+        content: `[Earlier call context: ${omitted} earlier turns omitted to stay within live token budget.]`,
+      },
+      ...recentChronological,
+    ];
+  }
+  return recentChronological;
+}
+
 export function formatTranscriptForSummary(
-  messages: TranscriptMessageLike[]
+  messages: TranscriptMessageLike[],
+  maxChars = 14000
 ): string {
-  return messages
+  const formatted = messages
     .map((m) => {
       if (m.role === "assistant" || m.source === "assistant") {
         return `Co-Pilot: ${m.content}`;
@@ -494,4 +533,11 @@ export function formatTranscriptForSummary(
       return formatSpeakerTurn(m.source === "user" ? "user" : "client", trimmed);
     })
     .join("\n\n");
+
+  if (formatted.length <= maxChars) {
+    return formatted;
+  }
+  return `[Earlier turns truncated for token budget]\n\n${formatted.slice(
+    formatted.length - maxChars
+  )}`;
 }

@@ -93,6 +93,29 @@ pub fn open_dashboard(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn show_main_window(app: tauri::AppHandle, hide_dashboard: Option<bool>) -> Result<(), String> {
+    if hide_dashboard.unwrap_or(true) {
+        if let Some(dashboard_window) = app.get_webview_window("dashboard") {
+            let _ = dashboard_window.hide();
+        }
+    }
+    let window = app
+        .get_webview_window("main")
+        .or_else(|| app.get_webview_window("pluely"))
+        .or_else(|| app.webview_windows().values().next().cloned())
+        .ok_or_else(|| "Main window not found".to_string())?;
+
+    let _ = window.unminimize();
+    window
+        .show()
+        .map_err(|e| format!("Failed to show main window: {}", e))?;
+    window
+        .set_focus()
+        .map_err(|e| format!("Failed to focus main window: {}", e))?;
+    Ok(())
+}
+
+#[tauri::command]
 pub fn toggle_dashboard(app: tauri::AppHandle) -> Result<(), String> {
     if let Some(dashboard_window) = app.get_webview_window("dashboard") {
         match dashboard_window.is_visible() {

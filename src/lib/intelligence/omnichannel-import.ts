@@ -47,7 +47,6 @@ export function parseWhatsAppExport(
     ];
   }
 
-  // Group in blocks of up to 15 messages so retrieval stays focused
   const items: ImportedInteractionItem[] = [];
   for (let i = 0; i < entries.length; i += 15) {
     const slice = entries.slice(i, i + 15);
@@ -88,16 +87,124 @@ export function parseEmailText(
   };
 }
 
+function parseCsvRows(rawCsv: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < rawCsv.length; i++) {
+    const ch = rawCsv[i];
+    const next = rawCsv[i + 1];
+    if (ch === '"') {
+      if (inQuotes && next === '"') {
+        cell += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === "," && !inQuotes) {
+      row.push(cell.trim());
+      cell = "";
+    } else if ((ch === "\n" || ch === "\r") && !inQuotes) {
+      if (ch === "\r" && next === "\n") i++;
+      row.push(cell.trim());
+      if (row.some((c) => c.length > 0)) rows.push(row);
+      row = [];
+      cell = "";
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell.trim());
+    if (row.some((c) => c.length > 0)) rows.push(row);
+  }
+  return rows;
+}
+
 /**
- * Lightweight local PDF text extractor (reads uncompressed/literal text operators
- * and UTF-8 readable segments without external dependencies).
+ * Parses LinkedIn messages CSV exports (supports FROM, TO, DATE, CONTENT / MESSAGE columns).
+ */
+export function parseLinkedInCsv(
+  rawCsv: string,
+  fileName = "linkedin-messages.csv"
+): ImportedInteractionItem[] {
+  const rows = parseCsvRows(rawCsv);
+  if (rows.length < 2) {
+    return [
+      {
+        sourceType: "linkedin",
+        sender: "LinkedIn",
+        title: fileName,
+        content: rawCsv.trim(),
+        occurredAt: Date.now(),
+        sourceRef: fileName,
+      },
+    ];
+  }
+
+  const headers = rows[0].map((h) => h.toLowerCase());
+  const fromIdx = headers.findIndex((h) => h === "from" || h.includes("sender"));
+  const toIdx = headers.findIndex((h) => h === "to" || h.includes("recipient"));
+  const dateIdx = headers.findIndex((h) => h.includes("date") || h.includes("time"));
+  const contentIdx = headers.findIndex(
+    (h) => h === "content" || h === "message" || h.includes("body")
+  );
+  const subjectIdx = headers.findIndex((h) => h === "subject");
+
+  const entries = rows.slice(1).map((cols) => {
+    const from = fromIdx >= 0 ? cols[fromIdx] || "LinkedIn Contact" : "LinkedIn Contact";
+    const to = toIdx >= 0 ? cols[toIdx] || "" : "";
+    const dateStr = dateIdx >= 0 ? cols[dateIdx] || "" : "";
+    const content =
+      contentIdx >= 0 ? cols[contentIdx] || "" : cols.join(" | ");
+    const subject = subjectIdx >= 0 ? cols[subjectIdx] || "" : "";
+    return { from, to, dateStr, content, subject };
+  }).filter((e) => e.content.trim().length > 0);
+
+  if (entries.length === 0) {
+    return [
+      {
+        sourceType: "linkedin",
+        sender: "LinkedIn",
+        title: fileName,
+        content: rawCsv.trim(),
+        occurredAt: Date.now(),
+        sourceRef: fileName,
+      },
+    ];
+  }
+
+  const items: ImportedInteractionItem[] = [];
+  for (let i = 0; i < entries.length; i += 12) {
+    const slice = entries.slice(i, i + 12);
+    const parsedTime = Date.parse(slice[0].dateStr);
+    items.push({
+      sourceType: "linkedin",
+      sender: Array.from(new Set(slice.map((s) => s.from))).join(", "),
+      title: slice[0].subject || `${fileName} (msgs ${i + 1}-${i + slice.length})`,
+      content: slice
+        .map(
+          (s) =>
+            `[${s.dateStr || "LinkedIn"}] ${s.from}${s.to ? ` -> ${s.to}` : ""}: ${s.content}`
+        )
+        .join("\n"),
+      occurredAt: Number.isNaN(parsedTime) ? Date.now() : parsedTime,
+      sourceRef: fileName,
+    });
+  }
+  return items;
+}
+
+/**
+ * Fallback uncompressed PDF literal text scanner.
  */
 export function extractTextFromPdfBuffer(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   const raw = new TextDecoder("latin1").decode(bytes);
   const textMatches: string[] = [];
 
-  // Extract parenthesized PDF text literals inside BT ... ET blocks
   const literalRe = /\(([^()\\]{2,}|\\.)+\)/g;
   let m: RegExpExecArray | null;
   while ((m = literalRe.exec(raw)) !== null) {
@@ -118,6 +225,40 @@ export function extractTextFromPdfBuffer(buffer: ArrayBuffer): string {
 }
 
 /**
+ * Real multi-page PDF text extraction using pdfjs-dist (workerless mode for Tauri WebView).
+ */
+export async function extractTextFromPdfBufferAsync(
+  buffer: ArrayBuffer
+): Promise<string> {
+  try {
+    const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    const loadingTask = pdfjsLib.getDocument({
+      data: new Uint8Array(buffer),
+      useWorkerFetch: false,
+      isEvalSupported: false,
+      disableFontFace: true,
+    } as any);
+    const pdf = await loadingTask.promise;
+    const pages: string[] = [];
+    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+      const page = await pdf.getPage(pageNum);
+      const textContent = await page.getTextContent();
+      const pageText = (textContent.items as Array<{ str?: string }>)
+        .map((item) => item.str || "")
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (pageText) pages.push(pageText);
+    }
+    const combined = pages.join("\n\n").trim();
+    if (combined) return combined;
+  } catch {
+    // Fall back to raw PDF literal scanner if pdfjs cannot initialize in this environment
+  }
+  return extractTextFromPdfBuffer(buffer);
+}
+
+/**
  * Lightweight local DOCX extractor: locates `word/document.xml` in the ZIP
  * archive and inflates it with browser `DecompressionStream` (deflate-raw).
  */
@@ -129,7 +270,6 @@ export async function extractTextFromDocxBuffer(
   let offset = 0;
 
   while (offset + 30 < bytes.length) {
-    // Local file header signature: 0x04034b50
     if (view.getUint32(offset, true) !== 0x04034b50) break;
 
     const compression = view.getUint16(offset + 8, true);
@@ -177,7 +317,7 @@ export async function parseImportedFile(
 
   if (lower.endsWith(".pdf")) {
     const buf = await file.arrayBuffer();
-    const text = extractTextFromPdfBuffer(buf);
+    const text = await extractTextFromPdfBufferAsync(buf);
     return [
       {
         sourceType: sourceTypeOverride || "imported_doc",
@@ -185,7 +325,7 @@ export async function parseImportedFile(
         title: file.name,
         content:
           text ||
-          `[Imported PDF: ${file.name} — compressed/scanned PDF; paste key text if needed]`,
+          `[Imported PDF: ${file.name} — scanned image PDF; paste key text if needed]`,
         occurredAt: file.lastModified || Date.now(),
         sourceRef: file.name,
       },
@@ -209,6 +349,14 @@ export async function parseImportedFile(
   }
 
   const rawText = await file.text();
+  if (lower.endsWith(".csv") || sourceTypeOverride === "linkedin") {
+    const items = parseLinkedInCsv(rawText, file.name);
+    if (sourceTypeOverride) {
+      return items.map((item) => ({ ...item, sourceType: sourceTypeOverride }));
+    }
+    return items;
+  }
+
   if (
     sourceTypeOverride === "whatsapp" ||
     /\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}.*[-–]\s*[^:]+:/.test(rawText.slice(0, 600))
@@ -227,7 +375,8 @@ export async function parseImportedFile(
   return [
     {
       sourceType: sourceTypeOverride || "imported_doc",
-      sender: sourceTypeOverride === "linkedin" ? "LinkedIn" : "Document",
+      sender:
+        sourceTypeOverride === "meeting_note" ? "Meeting Notes" : "Document",
       title: file.name,
       content: rawText.trim(),
       occurredAt: file.lastModified || Date.now(),

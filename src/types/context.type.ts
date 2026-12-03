@@ -58,4 +58,8 @@ export type IContextType = {
   setCursorType: (type: CursorType) => void;
   supportsImages: boolean;
   setSupportsImages: (value: boolean) => void;
+  strictLocalOnly: boolean;
+  setStrictLocalOnly: (enabled: boolean) => void;
+  telemetryEnabled: boolean;
+  setTelemetryEnabled: (enabled: boolean) => void;
 };

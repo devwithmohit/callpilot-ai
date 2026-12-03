@@ -79,6 +79,7 @@ pub fn run() {
             get_app_version,
             window::set_window_height,
             window::open_dashboard,
+            window::show_main_window,
             window::toggle_dashboard,
             window::move_window,
             capture::capture_to_base64,

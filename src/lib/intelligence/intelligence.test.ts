@@ -8,8 +8,16 @@ import {
 import { routeConversationTurn, buildTargetedMemoryContext } from "./orchestrator.ts";
 import { detectEvidenceSignals } from "./intent-detector.ts";
 import { classifyOpportunity, parseSolutionAssessment15 } from "./opportunity.ts";
-import { anonymizeResearchQuery } from "./web-research.ts";
-import { parseWhatsAppExport, parseEmailText } from "./omnichannel-import.ts";
+import {
+  anonymizeResearchQuery,
+  buildSafeIndustryQuery,
+  runSelectiveWebResearch,
+} from "./web-research.ts";
+import {
+  parseWhatsAppExport,
+  parseEmailText,
+  parseLinkedInCsv,
+} from "./omnichannel-import.ts";
 import { generatePreCallBrief } from "./pre-call-brief.ts";
 import { buildNegotiationGuidance } from "./negotiation.ts";
 
@@ -246,4 +254,34 @@ test("buildTargetedMemoryContext enforces strict client_id isolation", () => {
   assert.match(ctx, /Send Acme audit doc/);
   assert.ok(!ctx.includes("Secret Other Client"));
   assert.ok(!ctx.includes("Secret other commitment"));
+});
+
+test("parseLinkedInCsv, buildSafeIndustryQuery, and aborted web research work safely", async () => {
+  const csv = [
+    "FROM,TO,DATE,SUBJECT,CONTENT",
+    '"Priya Sharma","Mohit","2026-12-01","Pilot","Can we integrate QuickBooks?"',
+    '"Mohit","Priya Sharma","2026-12-01","Pilot","Yes, via OAuth REST API."',
+  ].join("\n");
+  const items = parseLinkedInCsv(csv, "messages.csv");
+  assert.equal(items.length, 1);
+  assert.equal(items[0].sourceType, "linkedin");
+  assert.match(items[0].content, /QuickBooks/);
+
+  const safeQuery = buildSafeIndustryQuery({
+    ...SAMPLE_CLIENT,
+    existingTechStack: "React, QuickBooks, OAuth",
+    clientRequirements: "Priya wants secret Acme proprietary sync",
+  });
+  assert.ok(!safeQuery.includes("Priya"));
+  assert.ok(!safeQuery.includes("Acme"));
+  assert.ok(!safeQuery.includes("proprietary"));
+
+  const ac = new AbortController();
+  ac.abort();
+  const aborted = await runSelectiveWebResearch({
+    query: "OAuth REST API",
+    client: SAMPLE_CLIENT,
+    signal: ac.signal,
+  });
+  assert.deepEqual(aborted, []);
 });

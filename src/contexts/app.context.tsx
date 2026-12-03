@@ -20,7 +20,7 @@ import {
 import { IContextType, ScreenshotConfig, TYPE_PROVIDER } from "@/types";
 import curl2Json from "@bany/curl-to-json";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { enable, disable } from "@tauri-apps/plugin-autostart";
 import {
@@ -147,6 +147,25 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   const [pluelyApiEnabled, setPluelyApiEnabledState] = useState<boolean>(
     safeLocalStorage.getItem(STORAGE_KEYS.PLUELY_API_ENABLED) === "true"
   );
+
+  // Strict Local-Only Mode & Opt-In Telemetry (both default false / opt-in)
+  const [strictLocalOnly, setStrictLocalOnlyState] = useState<boolean>(
+    safeLocalStorage.getItem(STORAGE_KEYS.STRICT_LOCAL_ONLY) === "true"
+  );
+  const [telemetryEnabled, setTelemetryEnabledState] = useState<boolean>(
+    safeLocalStorage.getItem(STORAGE_KEYS.TELEMETRY_OPT_IN) === "true"
+  );
+
+  const setStrictLocalOnly = (enabled: boolean) => {
+    setStrictLocalOnlyState(enabled);
+    safeLocalStorage.setItem(STORAGE_KEYS.STRICT_LOCAL_ONLY, String(enabled));
+    emit("callpilot:data-updated", { scope: "providers" }).catch(() => {});
+  };
+
+  const setTelemetryEnabled = (enabled: boolean) => {
+    setTelemetryEnabledState(enabled);
+    safeLocalStorage.setItem(STORAGE_KEYS.TELEMETRY_OPT_IN, String(enabled));
+  };
 
   const getActiveLicenseStatus = async () => {
     setHasActiveLicense(true);
@@ -344,20 +363,67 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       // Load license and data
       await getActiveLicenseStatus();
 
-      // Track app start
-      try {
-        const appVersion = await invoke<string>("get_app_version");
-        const storage = await invoke<{
-          instance_id: string;
-        }>("secure_storage_get");
-        await trackAppStart(appVersion, storage.instance_id || "");
-      } catch (error) {
-        console.debug("Failed to track app start:", error);
+      // Track app start only when telemetry is explicitly opted-in and Strict Local-Only is off
+      if (telemetryEnabled && !strictLocalOnly) {
+        try {
+          const appVersion = await invoke<string>("get_app_version");
+          const storage = await invoke<{
+            instance_id: string;
+          }>("secure_storage_get");
+          await trackAppStart(appVersion, storage.instance_id || "");
+        } catch (error) {
+          console.debug("Failed to track app start:", error);
+        }
       }
     };
     // Load data
     loadData();
     initializeApp();
+
+    // Cross-window sync for providers & privacy settings
+    let unlistenData: (() => void) | undefined;
+    listen<{ scope?: string }>("callpilot:data-updated", (event) => {
+      if (event.payload?.scope === "providers") {
+        setPluelyApiEnabledState(
+          safeLocalStorage.getItem(STORAGE_KEYS.PLUELY_API_ENABLED) === "true"
+        );
+        setStrictLocalOnlyState(
+          safeLocalStorage.getItem(STORAGE_KEYS.STRICT_LOCAL_ONLY) === "true"
+        );
+        loadData();
+      }
+    })
+      .then((fn) => {
+        unlistenData = fn;
+      })
+      .catch(() => {});
+
+    const handleStorage = (e: StorageEvent) => {
+      if (
+        e.key === STORAGE_KEYS.PLUELY_API_ENABLED ||
+        e.key === STORAGE_KEYS.SELECTED_AI_PROVIDER ||
+        e.key === STORAGE_KEYS.SELECTED_STT_PROVIDER ||
+        e.key === STORAGE_KEYS.STRICT_LOCAL_ONLY ||
+        e.key === STORAGE_KEYS.TELEMETRY_OPT_IN
+      ) {
+        setPluelyApiEnabledState(
+          safeLocalStorage.getItem(STORAGE_KEYS.PLUELY_API_ENABLED) === "true"
+        );
+        setStrictLocalOnlyState(
+          safeLocalStorage.getItem(STORAGE_KEYS.STRICT_LOCAL_ONLY) === "true"
+        );
+        setTelemetryEnabledState(
+          safeLocalStorage.getItem(STORAGE_KEYS.TELEMETRY_OPT_IN) === "true"
+        );
+        loadData();
+      }
+    };
+    window.addEventListener("storage", handleStorage);
+
+    return () => {
+      unlistenData?.();
+      window.removeEventListener("storage", handleStorage);
+    };
   }, []);
 
   // Handle customizable settings on state changes
@@ -629,6 +695,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   const setPluelyApiEnabled = async (enabled: boolean) => {
     setPluelyApiEnabledState(enabled);
     safeLocalStorage.setItem(STORAGE_KEYS.PLUELY_API_ENABLED, String(enabled));
+    emit("callpilot:data-updated", { scope: "providers" }).catch(() => {});
 
     if (enabled) {
       try {
@@ -693,6 +760,10 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     setCursorType,
     supportsImages,
     setSupportsImages,
+    strictLocalOnly,
+    setStrictLocalOnly,
+    telemetryEnabled,
+    setTelemetryEnabled,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

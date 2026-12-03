@@ -20,6 +20,8 @@ export const STORAGE_KEYS = {
   SELECTED_AUDIO_DEVICES: "selected_audio_devices",
   RESPONSE_SETTINGS: "response_settings",
   SUPPORTS_IMAGES: "supports_images",
+  STRICT_LOCAL_ONLY: "callpilot_strict_local_only",
+  TELEMETRY_OPT_IN: "callpilot_telemetry_opt_in",
 } as const;
 
 // Max number of files that can be attached to a message

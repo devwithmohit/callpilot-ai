@@ -15,13 +15,14 @@ import {
   MyPlaybook,
 } from "@/lib/sales-hud";
 import { CheckIcon, Loader2Icon, SaveIcon } from "lucide-react";
+import { emit } from "@tauri-apps/api/event";
 
 type PlaybookFieldKey = Exclude<
   keyof MyPlaybook,
   "id" | "updatedAt" | "myServiceOffer" | "hardScopeLimits" | "proofPoints"
 >;
 
-const PLAYBOOK_FIELDS: Array<{
+export const PLAYBOOK_FIELDS: Array<{
   key: PlaybookFieldKey;
   label: string;
   placeholder: string;
@@ -162,6 +163,7 @@ export default function Playbook() {
       setPlaybook(saved);
       setSavedAt(saved.updatedAt);
       safeLocalStorage.setItem(MY_PLAYBOOK_STORAGE_KEY, JSON.stringify(saved));
+      emit("callpilot:data-updated", { scope: "playbook" }).catch(() => {});
     } finally {
       setSaving(false);
     }

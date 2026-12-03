@@ -229,7 +229,7 @@ async function* fetchPluelyAIResponse(params: {
     }
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
-    yield `Pluely API Error: ${errorMessage}`;
+    throw new Error(`Pluely API Error: ${errorMessage}`);
   }
 }
 
@@ -479,9 +479,25 @@ export async function* fetchAIResponse(params: {
       try {
         errorText = await response.text();
       } catch {}
+      let conciseMessage = errorText;
+      if (errorText) {
+        try {
+          const parsed = JSON.parse(errorText);
+          conciseMessage =
+            parsed?.error?.message ||
+            parsed?.message ||
+            parsed?.error ||
+            errorText;
+          if (typeof conciseMessage !== "string") {
+            conciseMessage = JSON.stringify(conciseMessage);
+          }
+        } catch {
+          // Keep plain text
+        }
+      }
       throw new Error(
-        `API request failed: ${response.status} ${response.statusText}${
-          errorText ? ` - ${errorText}` : ""
+        `AI provider error (${response.status} ${response.statusText})${
+          conciseMessage ? `: ${conciseMessage.slice(0, 220)}` : ""
         }`
       );
     }
