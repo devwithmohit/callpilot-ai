@@ -1,35 +1,50 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { PageLayout } from "@/layouts";
 import { Badge, Button, Card } from "@/components";
 import {
   getAllConversations,
   getMyPlaybook,
+  listClientCommitments,
   listClientMemories,
+  listClientOpportunities,
   listPostCallReports,
 } from "@/lib";
 import { ChatConversation } from "@/types";
-import { ClientMemoryRecord, MyPlaybook, PostCallReport } from "@/lib/sales-hud";
+import {
+  ClientCommitment,
+  ClientMemoryRecord,
+  MyPlaybook,
+  OpportunityRecord,
+  PostCallReport,
+} from "@/lib/sales-hud";
 import {
   ArrowRightIcon,
   BookOpenIcon,
   CheckCircle2Icon,
-  FileTextIcon,
   HistoryIcon,
+  LightbulbIcon,
+  PhoneCallIcon,
   SparklesIcon,
   UsersIcon,
 } from "lucide-react";
 import moment from "moment";
+import { invoke } from "@tauri-apps/api/core";
 
 export default function Dashboard() {
+  const navigate = useNavigate();
   const [conversations, setConversations] = useState<ChatConversation[]>([]);
   const [clients, setClients] = useState<ClientMemoryRecord[]>([]);
+  const [opportunities, setOpportunities] = useState<OpportunityRecord[]>([]);
+  const [commitments, setCommitments] = useState<ClientCommitment[]>([]);
   const [reports, setReports] = useState<PostCallReport[]>([]);
   const [playbook, setPlaybook] = useState<MyPlaybook | null>(null);
 
   useEffect(() => {
     getAllConversations().then(setConversations).catch(() => {});
     listClientMemories().then(setClients).catch(() => {});
+    listClientOpportunities().then(setOpportunities).catch(() => {});
+    listClientCommitments().then(setCommitments).catch(() => {});
     listPostCallReports().then(setReports).catch(() => {});
     getMyPlaybook().then(setPlaybook).catch(() => {});
   }, []);
@@ -38,6 +53,7 @@ export default function Dashboard() {
     ? [
         playbook.professionalIntro,
         playbook.technicalBackground,
+        playbook.verifiedSkills,
         playbook.servicesOffered,
         playbook.targetIndustries,
         playbook.idealClientProfile,
@@ -48,6 +64,7 @@ export default function Dashboard() {
         playbook.deliveryTimelines,
         playbook.portfolioProjects,
         playbook.verifiedCaseStudies,
+        playbook.previousExperience,
         playbook.faqs,
         playbook.commonObjections,
         playbook.trialOptions,
@@ -55,33 +72,38 @@ export default function Dashboard() {
       ].filter((v) => Boolean(v?.trim())).length
     : 0;
 
-  const recentCommitments = clients.filter((c) =>
-    Boolean(c.myPreviousCommitments?.trim())
-  );
+  const pendingCommitments = commitments.filter((c) => c.status === "pending");
 
-  const recentCoaching = reports.flatMap((r) =>
-    [
-      ...(r.coaching.professionalEnglish || []),
-      ...(r.coaching.handlingOfObjections || []),
-      ...(r.coaching.missedOpportunities || []),
-    ].map((note) => ({
-      note,
-      conversationId: r.conversationId,
-      createdAt: r.createdAt,
-    }))
-  );
+  const handleStartLiveSession = async () => {
+    try {
+      await invoke("toggle_dashboard");
+    } catch {
+      navigate("/");
+    }
+  };
 
   return (
     <PageLayout
       title="CallPilot AI"
-      description="Operational command center for your live calls, client memory, playbook readiness, and post-call follow-ups."
+      description="Operational command center for your live calls, client memory, active opportunities, and pending commitments."
       rightSlot={
-        <div className="flex items-center gap-2">
-          <Button asChild size="sm" variant="outline">
-            <Link to="/playbook">Edit Playbook</Link>
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => navigate("/clients")}
+            className="gap-1.5"
+          >
+            <SparklesIcon className="w-3.5 h-3.5 text-primary" />
+            Prepare for Meeting
           </Button>
-          <Button asChild size="sm">
-            <Link to="/clients">Manage Clients</Link>
+          <Button
+            size="sm"
+            onClick={handleStartLiveSession}
+            className="gap-1.5"
+          >
+            <PhoneCallIcon className="w-3.5 h-3.5" />
+            Start Live Session
           </Button>
         </div>
       }
@@ -94,7 +116,7 @@ export default function Dashboard() {
               <span>Playbook Readiness</span>
               <BookOpenIcon className="w-4 h-4 text-primary" />
             </div>
-            <p className="text-xl font-bold">{playbookFilled} / 16</p>
+            <p className="text-xl font-bold">{playbookFilled} / 18</p>
             <Link
               to="/playbook"
               className="text-[11px] text-primary hover:underline inline-flex items-center gap-1"
@@ -119,10 +141,29 @@ export default function Dashboard() {
 
           <Card className="p-4 shadow-none space-y-1">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>Recorded Calls</span>
+              <span>Active Opportunities</span>
+              <LightbulbIcon className="w-4 h-4 text-primary" />
+            </div>
+            <p className="text-xl font-bold">{opportunities.length}</p>
+            <Link
+              to="/opportunities"
+              className="text-[11px] text-primary hover:underline inline-flex items-center gap-1"
+            >
+              Evaluate Fit <ArrowRightIcon className="w-3 h-3" />
+            </Link>
+          </Card>
+
+          <Card className="p-4 shadow-none space-y-1">
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>Calls & Reports</span>
               <HistoryIcon className="w-4 h-4 text-primary" />
             </div>
-            <p className="text-xl font-bold">{conversations.length}</p>
+            <p className="text-xl font-bold">
+              {conversations.length}{" "}
+              <span className="text-xs font-normal text-muted-foreground">
+                ({reports.length} analyzed)
+              </span>
+            </p>
             <Link
               to="/chats"
               className="text-[11px] text-primary hover:underline inline-flex items-center gap-1"
@@ -130,38 +171,97 @@ export default function Dashboard() {
               View Call History <ArrowRightIcon className="w-3 h-3" />
             </Link>
           </Card>
-
-          <Card className="p-4 shadow-none space-y-1">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>Post-Call Reports</span>
-              <FileTextIcon className="w-4 h-4 text-primary" />
-            </div>
-            <p className="text-xl font-bold">{reports.length}</p>
-            <Link
-              to="/insights"
-              className="text-[11px] text-primary hover:underline inline-flex items-center gap-1"
-            >
-              Communication Insights <ArrowRightIcon className="w-3 h-3" />
-            </Link>
-          </Card>
         </div>
 
         {/* Main 2-Column Operational Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {/* Recent Call Sessions */}
+          {/* Client Overview */}
           <Card className="p-4 space-y-3 shadow-none">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold">Recent Call Sessions</h3>
+              <h3 className="text-sm font-semibold">Client Overview</h3>
+              <Link to="/clients" className="text-xs text-primary hover:underline">
+                All clients
+              </Link>
+            </div>
+            {clients.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                Add a client profile to generate Pre-Call Briefs and track conversations.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {clients.slice(0, 5).map((c) => (
+                  <Link
+                    key={c.id}
+                    to={`/clients/${c.id}`}
+                    className="flex items-center justify-between p-2.5 rounded border border-border/50 hover:bg-muted/40 transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold truncate">
+                        {c.clientName || c.clientCompany}
+                      </p>
+                      <p className="text-[11px] text-muted-foreground truncate">
+                        {c.clientCompany}
+                        {c.callGoal ? ` · Goal: ${c.callGoal}` : ""}
+                      </p>
+                    </div>
+                    <ArrowRightIcon className="w-3.5 h-3.5 text-muted-foreground flex-shrink-0" />
+                  </Link>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          {/* Active Opportunities */}
+          <Card className="p-4 space-y-3 shadow-none">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold">Active Opportunities</h3>
               <Link
-                to="/chats"
+                to="/opportunities"
                 className="text-xs text-primary hover:underline"
               >
+                Open Opportunities
+              </Link>
+            </div>
+            {opportunities.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                Classify client problems and run 15-point feasibility assessments from Opportunities.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {opportunities.slice(0, 4).map((opp) => (
+                  <Link
+                    key={opp.id}
+                    to={`/clients/${opp.clientId}`}
+                    className="block p-2.5 rounded border border-border/50 hover:bg-muted/40 space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold truncate">
+                        {opp.title}
+                      </span>
+                      <Badge variant="outline" className="text-[9px]">
+                        {opp.category.replace("_", " ")}
+                      </Badge>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground line-clamp-1">
+                      {opp.problemStatement}
+                    </p>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          {/* Recent Activity */}
+          <Card className="p-4 space-y-3 shadow-none">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold">Recent Call Activity</h3>
+              <Link to="/chats" className="text-xs text-primary hover:underline">
                 See all
               </Link>
             </div>
             {conversations.length === 0 ? (
               <p className="text-xs text-muted-foreground">
-                No calls recorded yet. Start system audio capture in the overlay.
+                No calls recorded yet. Click Start Live Session to begin.
               </p>
             ) : (
               <div className="space-y-2">
@@ -187,124 +287,33 @@ export default function Dashboard() {
             )}
           </Card>
 
-          {/* Pending Follow-Ups & Next Steps */}
+          {/* Pending Commitments */}
           <Card className="p-4 space-y-3 shadow-none">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold">
-                Recent Post-Call Summaries & Next Steps
-              </h3>
+              <h3 className="text-sm font-semibold">Pending Commitments</h3>
               <Badge variant="outline" className="text-[10px]">
-                {reports.length} reports
+                {pendingCommitments.length} open
               </Badge>
             </div>
-            {reports.length === 0 ? (
+            {pendingCommitments.length === 0 ? (
               <p className="text-xs text-muted-foreground">
-                Click <strong>End Call & Analyze</strong> in the overlay after a call to generate summaries and follow-up emails.
+                No pending commitments. Track commitments inside each Client workspace.
               </p>
             ) : (
               <div className="space-y-2">
-                {reports.slice(0, 4).map((rep) => (
+                {pendingCommitments.slice(0, 5).map((cm) => (
                   <Link
-                    key={rep.id}
-                    to={`/chats/view/${rep.conversationId}`}
-                    className="block p-2.5 rounded border border-border/50 hover:bg-muted/40 space-y-1"
+                    key={cm.id}
+                    to={`/clients/${cm.clientId}`}
+                    className="flex items-start gap-2 p-2.5 rounded border border-border/50 hover:bg-muted/40 text-xs"
                   >
-                    <div className="flex items-center justify-between text-[11px]">
-                      <Badge variant="outline" className="text-[9px]">
-                        {rep.callMode}
-                      </Badge>
-                      <span className="text-muted-foreground">
-                        {moment(rep.createdAt).fromNow()}
+                    <CheckCircle2Icon className="w-3.5 h-3.5 text-amber-500 mt-0.5 flex-shrink-0" />
+                    <div className="min-w-0">
+                      <span className="font-semibold">
+                        [{cm.owner === "me" ? "Me" : "Client"}]{" "}
                       </span>
+                      <span>{cm.description}</span>
                     </div>
-                    <p className="text-xs line-clamp-2">
-                      {rep.nextSteps || rep.executiveSummary}
-                    </p>
-                  </Link>
-                ))}
-              </div>
-            )}
-          </Card>
-
-          {/* Active Clients & Commitments */}
-          <Card className="p-4 space-y-3 shadow-none">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold">
-                Active Clients & Commitments
-              </h3>
-              <Link
-                to="/clients"
-                className="text-xs text-primary hover:underline"
-              >
-                Manage
-              </Link>
-            </div>
-            {recentCommitments.length === 0 && clients.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                Add a client profile to track pain points, budgets, and commitments across calls.
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {(recentCommitments.length > 0 ? recentCommitments : clients)
-                  .slice(0, 4)
-                  .map((c) => (
-                    <div
-                      key={c.id}
-                      className="p-2.5 rounded border border-border/50 space-y-1"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold">
-                          {c.clientName || c.clientCompany}
-                        </span>
-                        <span className="text-[10px] text-muted-foreground">
-                          {c.clientCompany}
-                        </span>
-                      </div>
-                      {c.myPreviousCommitments ? (
-                        <p className="text-[11px] text-muted-foreground flex items-start gap-1">
-                          <CheckCircle2Icon className="w-3 h-3 text-emerald-500 mt-0.5 flex-shrink-0" />
-                          <span className="line-clamp-2">
-                            {c.myPreviousCommitments}
-                          </span>
-                        </p>
-                      ) : (
-                        <p className="text-[11px] text-muted-foreground line-clamp-1">
-                          {c.callGoal || c.clientPainPoints || "No commitments yet"}
-                        </p>
-                      )}
-                    </div>
-                  ))}
-              </div>
-            )}
-          </Card>
-
-          {/* Recent Evidence-Based Coaching */}
-          <Card className="p-4 space-y-3 shadow-none">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold flex items-center gap-1.5">
-                <SparklesIcon className="w-3.5 h-3.5 text-primary" />
-                Recent Communication Coaching
-              </h3>
-              <Link
-                to="/insights"
-                className="text-xs text-primary hover:underline"
-              >
-                All insights
-              </Link>
-            </div>
-            {recentCoaching.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                Transcript-backed coaching notes will appear here after your first analyzed call.
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {recentCoaching.slice(0, 4).map((item, idx) => (
-                  <Link
-                    key={`${item.conversationId}-${idx}`}
-                    to={`/chats/view/${item.conversationId}`}
-                    className="block p-2.5 rounded border border-border/50 hover:bg-muted/40 text-xs leading-relaxed"
-                  >
-                    {item.note}
                   </Link>
                 ))}
               </div>

@@ -8,7 +8,11 @@ import {
   GetLicense,
   CopyButton,
 } from "@/components";
-import { getConversationById, getPostCallReportByConversationId } from "@/lib";
+import {
+  getConversationById,
+  getPostCallReportByConversationId,
+  appendClientExecutionNotes,
+} from "@/lib";
 import { PostCallReport } from "@/lib/sales-hud";
 import { ChatConversation } from "@/types";
 import {
@@ -44,6 +48,7 @@ const View = () => {
   const [postCallReport, setPostCallReport] = useState<PostCallReport | null>(
     null
   );
+  const [profileApproved, setProfileApproved] = useState(false);
 
   const {
     handleDeleteConfirm,
@@ -216,6 +221,70 @@ const View = () => {
               <pre className="whitespace-pre-wrap text-xs font-sans leading-relaxed">
                 {postCallReport.followUpEmail}
               </pre>
+            </div>
+          )}
+
+          {postCallReport.nextMeetingPrep && (
+            <div className="text-xs space-y-1">
+              <p className="font-semibold text-muted-foreground uppercase text-[10px]">
+                Next Meeting Agenda & Prep
+              </p>
+              <p className="leading-relaxed">{postCallReport.nextMeetingPrep}</p>
+            </div>
+          )}
+
+          {/* Transcript-Evidence Communication Coaching */}
+          {Object.values(postCallReport.coaching).some((arr) => arr.length > 0) && (
+            <div className="rounded border border-border/60 bg-background p-3 space-y-2 text-xs">
+              <p className="font-semibold text-muted-foreground uppercase text-[10px]">
+                Evidence-Based Communication Coaching (Transcript Quotes)
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                {Object.entries(postCallReport.coaching).map(([key, notes]) =>
+                  notes.length > 0 ? (
+                    <div key={key} className="space-y-1">
+                      <p className="font-semibold capitalize text-[11px]">
+                        {key.replace(/([A-Z])/g, " $1")}
+                      </p>
+                      <ul className="list-disc pl-4 text-muted-foreground space-y-0.5">
+                        {notes.map((n: string, i: number) => (
+                          <li key={i}>{n}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Suggested Profile Updates (User Review & Approval) */}
+          {postCallReport.clientId && (
+            <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/40 text-xs">
+              <span className="text-muted-foreground">
+                Apply executive summary, objections & commitments to Client Profile?
+              </span>
+              <Button
+                size="sm"
+                variant={profileApproved ? "secondary" : "outline"}
+                className="h-7 text-xs"
+                disabled={profileApproved}
+                onClick={async () => {
+                  await appendClientExecutionNotes(
+                    postCallReport.clientId,
+                    `[Approved Call Update] ${postCallReport.executiveSummary}`,
+                    {
+                      lastConversationSummary: postCallReport.executiveSummary,
+                      previousObjections: postCallReport.objections,
+                      myPreviousCommitments: postCallReport.commitments,
+                      followUpActions: postCallReport.nextSteps,
+                    }
+                  );
+                  setProfileApproved(true);
+                }}
+              >
+                {profileApproved ? "Applied to Client Profile" : "Approve & Update Profile"}
+              </Button>
             </div>
           )}
         </Card>

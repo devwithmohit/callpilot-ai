@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { PageLayout } from "@/layouts";
 import {
   Badge,
@@ -28,13 +28,20 @@ import {
   listClientCommitments,
   listClientInteractions,
   listClientMemories,
+  listClientOpportunities,
   listDraftMessages,
   safeLocalStorage,
   saveDraftMessage,
+  saveResearchRecord,
   upsertClientCommitment,
   upsertClientMemory,
 } from "@/lib";
-import { generatePreCallBrief, parseImportedFile } from "@/lib/intelligence";
+import {
+  generatePreCallBrief,
+  parseImportedFile,
+  runSelectiveWebResearch,
+  type ImportedInteractionItem,
+} from "@/lib/intelligence";
 import {
   ClientCommitment,
   ClientInteraction,
@@ -42,12 +49,17 @@ import {
   DEFAULT_PRE_CALL_CONTEXT,
   DraftMessage,
   InteractionSourceType,
+  OpportunityRecord,
+  ResearchRecord,
   SALES_PRECALL_STORAGE_KEY,
 } from "@/lib/sales-hud";
 import {
   CheckCircle2Icon,
   CheckIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
   FileUpIcon,
+  GlobeIcon,
   PhoneCallIcon,
   PlusIcon,
   SearchIcon,
@@ -55,6 +67,7 @@ import {
   UserIcon,
 } from "lucide-react";
 import moment from "moment";
+import { invoke } from "@tauri-apps/api/core";
 
 const EMPTY_CLIENT: Omit<ClientMemoryRecord, "id" | "updatedAt"> = {
   clientName: "",
@@ -144,25 +157,27 @@ export default function Clients() {
   const [search, setSearch] = useState("");
   const [saving, setSaving] = useState(false);
 
-  // Layer 3 Omnichannel Interactions, Commitments & Drafts (strictly scoped to selectedId)
+  // Scoped Layer 3 state
   const [interactions, setInteractions] = useState<ClientInteraction[]>([]);
+  const [opportunities, setOpportunities] = useState<OpportunityRecord[]>([]);
   const [commitments, setCommitments] = useState<ClientCommitment[]>([]);
   const [drafts, setDrafts] = useState<DraftMessage[]>([]);
+  const [briefExpanded, setBriefExpanded] = useState(false);
+  const [researchResults, setResearchResults] = useState<ResearchRecord[]>([]);
+  const [researching, setResearching] = useState(false);
 
+  // Review-before-save Omnichannel Import state
+  const [pendingImports, setPendingImports] = useState<ImportedInteractionItem[]>([]);
   const [noteSourceType, setNoteSourceType] =
     useState<InteractionSourceType>("manual_note");
   const [noteSender, setNoteSender] = useState("");
   const [noteTitle, setNoteTitle] = useState("");
   const [noteContent, setNoteContent] = useState("");
 
+  // Commitments & Drafts
   const [newCommitmentDesc, setNewCommitmentDesc] = useState("");
-  const [newCommitmentOwner, setNewCommitmentOwner] = useState<"me" | "client">(
-    "me"
-  );
-
-  const [draftChannel, setDraftChannel] = useState<"email" | "whatsapp" | "linkedin">(
-    "email"
-  );
+  const [newCommitmentOwner, setNewCommitmentOwner] = useState<"me" | "client">("me");
+  const [draftChannel, setDraftChannel] = useState<"email" | "whatsapp" | "linkedin">("email");
   const [draftSubject, setDraftSubject] = useState("");
   const [draftBody, setDraftBody] = useState("");
 
@@ -186,16 +201,19 @@ export default function Clients() {
   const loadClientScopedData = async (clientId: string) => {
     if (!clientId) {
       setInteractions([]);
+      setOpportunities([]);
       setCommitments([]);
       setDrafts([]);
       return;
     }
-    const [ints, comms, drs] = await Promise.all([
+    const [ints, opps, comms, drs] = await Promise.all([
       listClientInteractions(clientId, 50).catch(() => []),
+      listClientOpportunities(clientId).catch(() => []),
       listClientCommitments(clientId).catch(() => []),
       listDraftMessages(clientId).catch(() => []),
     ]);
     setInteractions(ints);
+    setOpportunities(opps);
     setCommitments(comms);
     setDrafts(drs);
   };
@@ -219,6 +237,8 @@ export default function Clients() {
     setSelectedId(record.id);
     const { id: _id, updatedAt: _u, ...rest } = record;
     setForm({ ...EMPTY_CLIENT, ...rest });
+    setPendingImports([]);
+    setResearchResults([]);
     loadClientScopedData(record.id);
   };
 
@@ -226,8 +246,10 @@ export default function Clients() {
     setSelectedId("");
     setForm({ ...EMPTY_CLIENT });
     setInteractions([]);
+    setOpportunities([]);
     setCommitments([]);
     setDrafts([]);
+    setPendingImports([]);
   };
 
   const handleSave = async () => {
@@ -256,7 +278,10 @@ export default function Clients() {
     }
   };
 
-  const handleSetActiveForCall = (client: ClientMemoryRecord) => {
+  const handleSetActiveForCall = async (
+    client: ClientMemoryRecord,
+    openOverlay = false
+  ) => {
     let existing = { ...DEFAULT_PRE_CALL_CONTEXT };
     try {
       const raw = safeLocalStorage.getItem(SALES_PRECALL_STORAGE_KEY);
@@ -277,29 +302,42 @@ export default function Clients() {
     };
     safeLocalStorage.setItem(SALES_PRECALL_STORAGE_KEY, JSON.stringify(next));
     setActiveOverlayClientId(client.id);
+    if (openOverlay) {
+      await invoke("toggle_dashboard").catch(() => {});
+    }
   };
 
-  const handleFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileImportPreview = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
     if (!selectedId || !e.target.files?.length) return;
     const files = Array.from(e.target.files);
+    const staged: ImportedInteractionItem[] = [];
     for (const file of files) {
       const parsedItems = await parseImportedFile(file);
-      for (const item of parsedItems) {
-        await addClientInteraction({
-          id: `int_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-          clientId: selectedId,
-          sourceType: item.sourceType,
-          sender: item.sender,
-          title: item.title,
-          content: item.content,
-          confidence: "high",
-          verificationStatus: "client_statement",
-          sourceRef: item.sourceRef,
-          occurredAt: item.occurredAt,
-        });
-      }
+      staged.push(...parsedItems);
     }
+    setPendingImports((prev) => [...prev, ...staged]);
     e.target.value = "";
+  };
+
+  const handleApprovePendingImports = async () => {
+    if (!selectedId || pendingImports.length === 0) return;
+    for (const item of pendingImports) {
+      await addClientInteraction({
+        id: `int_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        clientId: selectedId,
+        sourceType: item.sourceType,
+        sender: item.sender,
+        title: item.title,
+        content: item.content,
+        confidence: "high",
+        verificationStatus: "client_statement",
+        sourceRef: item.sourceRef,
+        occurredAt: item.occurredAt,
+      });
+    }
+    setPendingImports([]);
     await loadClientScopedData(selectedId);
   };
 
@@ -353,6 +391,32 @@ export default function Clients() {
     await loadClientScopedData(selectedId);
   };
 
+  const handleIndustryResearch = async () => {
+    if (!selectedId) return;
+    const query = [form.industry, form.businessModel, form.clientRequirements]
+      .filter(Boolean)
+      .join(" ");
+    if (!query.trim()) return;
+    setResearching(true);
+    try {
+      const clientObj: ClientMemoryRecord = {
+        ...form,
+        id: selectedId,
+        updatedAt: Date.now(),
+      };
+      const recs = await runSelectiveWebResearch({
+        query,
+        client: clientObj,
+      });
+      setResearchResults(recs);
+      for (const r of recs) {
+        await saveResearchRecord(r).catch(() => {});
+      }
+    } finally {
+      setResearching(false);
+    }
+  };
+
   const preCallBrief = useMemo(() => {
     if (!selectedId) return null;
     return generatePreCallBrief({
@@ -375,8 +439,8 @@ export default function Clients() {
 
   return (
     <PageLayout
-      title="Clients — Living Memory"
-      description="3-layer per-client memory: profile, pre-call brief, omnichannel imports (TXT/WhatsApp/Email/PDF/DOCX), and draft approval."
+      title="Clients — Living Workspace"
+      description="5-tab per-client workspace: Pre-Call Brief, Living Memory, Unified Conversations, Opportunities, and Commitments."
       rightSlot={
         <Button size="sm" onClick={handleNewClient} className="gap-1.5">
           <PlusIcon className="w-3.5 h-3.5" />
@@ -446,7 +510,7 @@ export default function Clients() {
           </div>
         </div>
 
-        {/* Right Living Workspace */}
+        {/* Right 5-Tab Workspace */}
         <div className="lg:col-span-8 space-y-4">
           <Card className="p-4 space-y-4 shadow-none">
             <div className="flex items-center justify-between gap-2 flex-wrap border-b border-border/50 pb-3">
@@ -460,7 +524,7 @@ export default function Clients() {
                   Strict per-client SQLite isolation across calls, imports, and drafts.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 {selectedId && (
                   <>
                     <Button
@@ -473,7 +537,7 @@ export default function Clients() {
                       className="gap-1.5 text-xs"
                       onClick={() => {
                         const found = clients.find((c) => c.id === selectedId);
-                        if (found) handleSetActiveForCall(found);
+                        if (found) handleSetActiveForCall(found, false);
                       }}
                     >
                       {activeOverlayClientId === selectedId ? (
@@ -483,7 +547,7 @@ export default function Clients() {
                       )}
                       {activeOverlayClientId === selectedId
                         ? "Active in Overlay"
-                        : "Start Call with Client"}
+                        : "Set Active Client"}
                     </Button>
                     <Button
                       size="sm"
@@ -508,36 +572,213 @@ export default function Clients() {
               </div>
             </div>
 
-            <Tabs defaultValue="profile" className="w-full">
-              <TabsList className="grid grid-cols-4 w-full">
-                <TabsTrigger value="profile" className="text-xs">
-                  Living Profile
+            <Tabs defaultValue={selectedId ? "overview" : "memory"} className="w-full">
+              <TabsList className="grid grid-cols-5 w-full">
+                <TabsTrigger value="overview" className="text-xs" disabled={!selectedId}>
+                  Overview
+                </TabsTrigger>
+                <TabsTrigger value="memory" className="text-xs">
+                  Memory
                 </TabsTrigger>
                 <TabsTrigger
-                  value="brief"
+                  value="conversations"
                   className="text-xs"
                   disabled={!selectedId}
                 >
-                  Pre-Call Brief
+                  Conversations ({interactions.length})
                 </TabsTrigger>
                 <TabsTrigger
-                  value="omnichannel"
+                  value="opportunities"
                   className="text-xs"
                   disabled={!selectedId}
                 >
-                  Omnichannel ({interactions.length})
+                  Opportunities ({opportunities.length})
                 </TabsTrigger>
                 <TabsTrigger
-                  value="drafts"
+                  value="commitments"
                   className="text-xs"
                   disabled={!selectedId}
                 >
-                  Drafts & Commitments
+                  Commitments ({commitments.length})
                 </TabsTrigger>
               </TabsList>
 
-              {/* Tab 1: Living Profile */}
-              <TabsContent value="profile" className="pt-3">
+              {/* Tab 1: Overview & Adaptive Pre-Call Brief */}
+              <TabsContent value="overview" className="pt-3 space-y-3 text-xs">
+                {preCallBrief && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2">
+                        <Badge variant="outline">
+                          {preCallBrief.isReturningClient
+                            ? "Returning Client"
+                            : "First-Time Contact"}
+                        </Badge>
+                        <span className="text-muted-foreground">
+                          {preCallBrief.clientBackground}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-xs gap-1"
+                          disabled={researching}
+                          onClick={handleIndustryResearch}
+                        >
+                          <GlobeIcon className="w-3 h-3" />
+                          {researching ? "Researching..." : "Anonymized Research"}
+                        </Button>
+                        <Button
+                          size="sm"
+                          className="h-7 text-xs gap-1"
+                          onClick={() => {
+                            const found = clients.find((c) => c.id === selectedId);
+                            if (found) handleSetActiveForCall(found, true);
+                          }}
+                        >
+                          <PhoneCallIcon className="w-3 h-3" />
+                          Launch Prepared Live Call
+                        </Button>
+                      </div>
+                    </div>
+
+                    {/* Concise Default Brief */}
+                    <div className="rounded border p-3 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold">Pre-Call Meeting Brief</span>
+                        <Badge className="text-[9px] bg-emerald-500/15 text-emerald-500">
+                          Verified Profile
+                        </Badge>
+                      </div>
+                      <p>
+                        <strong>Meeting Objective:</strong>{" "}
+                        {preCallBrief.meetingObjective}
+                      </p>
+                      <p className="text-muted-foreground">
+                        <strong>Previous Summary:</strong>{" "}
+                        {preCallBrief.previousSummary}
+                      </p>
+                      <p className="text-muted-foreground">
+                        <strong>Rapport Strategy:</strong>{" "}
+                        {preCallBrief.rapportStrategy}
+                      </p>
+                    </div>
+
+                    {/* Progressive Disclosure: Deep Intelligence */}
+                    <button
+                      type="button"
+                      onClick={() => setBriefExpanded((p) => !p)}
+                      className="flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                    >
+                      {briefExpanded ? "Hide Deep Intelligence" : "Expand Deep Intelligence (Verified vs. Unverified vs. Inferred)"}
+                      {briefExpanded ? (
+                        <ChevronUpIcon className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronDownIcon className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+
+                    {briefExpanded && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div className="rounded border p-3 space-y-1">
+                          <div className="flex items-center justify-between">
+                            <p className="font-semibold">Known Pain Points</p>
+                            <Badge variant="outline" className="text-[9px]">
+                              Client Statement
+                            </Badge>
+                          </div>
+                          {preCallBrief.knownPainPoints.length > 0 ? (
+                            <ul className="list-disc pl-4 text-muted-foreground">
+                              {preCallBrief.knownPainPoints.map((p, i) => (
+                                <li key={i}>{p}</li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="text-muted-foreground">None documented yet.</p>
+                          )}
+                        </div>
+
+                        <div className="rounded border p-3 space-y-1">
+                          <div className="flex items-center justify-between">
+                            <p className="font-semibold">Unanswered / Unknown</p>
+                            <Badge variant="outline" className="text-[9px]">
+                              Unverified Info
+                            </Badge>
+                          </div>
+                          {preCallBrief.unansweredQuestions.length > 0 ? (
+                            <ul className="list-disc pl-4 text-muted-foreground">
+                              {preCallBrief.unansweredQuestions.map((q, i) => (
+                                <li key={i}>{q}</li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="text-muted-foreground">
+                              Check budget, authority, and timeline.
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="rounded border p-3 space-y-1">
+                          <div className="flex items-center justify-between">
+                            <p className="font-semibold">Discovery Questions</p>
+                            <Badge variant="outline" className="text-[9px]">
+                              AI Inference
+                            </Badge>
+                          </div>
+                          <ul className="list-disc pl-4 text-muted-foreground">
+                            {preCallBrief.discoveryQuestions.map((q, i) => (
+                              <li key={i}>{q}</li>
+                            ))}
+                          </ul>
+                        </div>
+
+                        <div className="rounded border p-3 space-y-1">
+                          <div className="flex items-center justify-between">
+                            <p className="font-semibold">Risks & Prior Objections</p>
+                            <Badge variant="outline" className="text-[9px]">
+                              Verified History
+                            </Badge>
+                          </div>
+                          {preCallBrief.potentialRisks.length > 0 ? (
+                            <ul className="list-disc pl-4 text-muted-foreground">
+                              {preCallBrief.potentialRisks.map((r, i) => (
+                                <li key={i}>{r}</li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="text-muted-foreground">No prior objections logged.</p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {researchResults.length > 0 && (
+                      <div className="rounded border border-sky-500/30 bg-sky-500/5 p-3 space-y-2">
+                        <p className="font-semibold text-sky-400">
+                          Anonymized Public Research (Verified Facts vs. Analysis)
+                        </p>
+                        {researchResults.map((r) => (
+                          <div key={r.id} className="space-y-0.5">
+                            <p className="font-medium">
+                              {r.sourceTitle}{" "}
+                              <span className="text-[10px] text-muted-foreground">
+                                ({r.sourceUrl})
+                              </span>
+                            </p>
+                            <p className="text-muted-foreground">
+                              {r.supportingEvidence}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </TabsContent>
+
+              {/* Tab 2: Memory (Full Editable Living Profile) */}
+              <TabsContent value="memory" className="pt-3">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {CLIENT_FIELDS.map((field) => (
                     <div
@@ -577,87 +818,73 @@ export default function Clients() {
                 </div>
               </TabsContent>
 
-              {/* Tab 2: Pre-Call Brief */}
-              <TabsContent value="brief" className="pt-3 space-y-3 text-xs">
-                {preCallBrief && (
-                  <div className="space-y-3">
-                    <div className="flex items-center gap-2">
-                      <Badge variant="outline">
-                        {preCallBrief.isReturningClient
-                          ? "Returning Client"
-                          : "First-Time Contact"}
-                      </Badge>
-                      <span className="text-muted-foreground">
-                        {preCallBrief.clientBackground}
-                      </span>
-                    </div>
-                    <div className="rounded border p-3 space-y-1">
-                      <p className="font-semibold">Meeting Objective</p>
-                      <p className="text-muted-foreground">
-                        {preCallBrief.meetingObjective}
-                      </p>
-                    </div>
-                    <div className="rounded border p-3 space-y-1">
-                      <p className="font-semibold">Previous Summary</p>
-                      <p className="text-muted-foreground">
-                        {preCallBrief.previousSummary}
-                      </p>
-                    </div>
-                    <div className="rounded border p-3 space-y-1">
-                      <p className="font-semibold">Rapport Strategy</p>
-                      <p className="text-muted-foreground">
-                        {preCallBrief.rapportStrategy}
-                      </p>
-                    </div>
-                    {preCallBrief.discoveryQuestions.length > 0 && (
-                      <div className="rounded border p-3 space-y-1">
-                        <p className="font-semibold">Recommended Discovery Questions</p>
-                        <ul className="list-disc pl-4 text-muted-foreground space-y-0.5">
-                          {preCallBrief.discoveryQuestions.map((q, i) => (
-                            <li key={i}>{q}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    {preCallBrief.potentialRisks.length > 0 && (
-                      <div className="rounded border p-3 space-y-1">
-                        <p className="font-semibold">Potential Risks & Prior Objections</p>
-                        <ul className="list-disc pl-4 text-muted-foreground space-y-0.5">
-                          {preCallBrief.potentialRisks.map((r, i) => (
-                            <li key={i}>{r}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </TabsContent>
-
-              {/* Tab 3: Omnichannel Memory Import */}
-              <TabsContent value="omnichannel" className="pt-3 space-y-4">
+              {/* Tab 3: Conversations (Unified Timeline + Review-Before-Save Omnichannel Import) */}
+              <TabsContent value="conversations" className="pt-3 space-y-4">
                 <div className="rounded border border-dashed p-3 flex items-center justify-between gap-3 flex-wrap">
                   <div className="text-xs">
-                    <p className="font-semibold">Import Client Files & Chats</p>
+                    <p className="font-semibold">Omnichannel File Import</p>
                     <p className="text-muted-foreground text-[11px]">
-                      Supports WhatsApp .txt, Email .eml/.txt, LinkedIn notes, .md, .pdf, and .docx
+                      WhatsApp .txt, Email .eml/.txt, LinkedIn, .md, .pdf, and .docx (reviewed before saving)
                     </p>
                   </div>
                   <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-primary text-primary-foreground text-xs font-medium cursor-pointer">
                     <FileUpIcon className="w-3.5 h-3.5" />
-                    Import Files
+                    Choose Files
                     <input
                       type="file"
                       multiple
                       accept=".txt,.md,.eml,.pdf,.docx"
                       className="hidden"
-                      onChange={handleFileImport}
+                      onChange={handleFileImportPreview}
                     />
                   </label>
                 </div>
 
-                {/* Manual Note / Channel Entry */}
+                {/* Review-before-save Extracted Preview */}
+                {pendingImports.length > 0 && (
+                  <div className="rounded border border-primary/40 bg-primary/5 p-3 space-y-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <p className="font-semibold">
+                        Review Extracted Imports ({pendingImports.length}) Before Saving
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 text-xs"
+                          onClick={() => setPendingImports([])}
+                        >
+                          Discard
+                        </Button>
+                        <Button
+                          size="sm"
+                          className="h-7 text-xs"
+                          onClick={handleApprovePendingImports}
+                        >
+                          Approve & Save to Client Memory
+                        </Button>
+                      </div>
+                    </div>
+                    {pendingImports.map((item, idx) => (
+                      <div key={idx} className="rounded border bg-background p-2 space-y-1">
+                        <div className="flex items-center gap-1.5">
+                          <Badge variant="outline" className="text-[9px]">
+                            {item.sourceType}
+                          </Badge>
+                          <span className="font-semibold">{item.title}</span>
+                          <span className="text-muted-foreground">({item.sender})</span>
+                        </div>
+                        <p className="text-muted-foreground line-clamp-3 whitespace-pre-wrap">
+                          {item.content}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Manual Interaction Entry */}
                 <div className="rounded border p-3 space-y-2">
-                  <p className="text-xs font-semibold">Add Interaction Note</p>
+                  <p className="text-xs font-semibold">Add Note / Pasted Conversation</p>
                   <div className="grid grid-cols-3 gap-2">
                     <Select
                       value={noteSourceType}
@@ -700,11 +927,11 @@ export default function Clients() {
                     onClick={handleAddManualInteraction}
                     disabled={!noteContent.trim()}
                   >
-                    Save to Client Memory
+                    Save to Timeline
                   </Button>
                 </div>
 
-                {/* Stored Interactions */}
+                {/* Unified Chronological Timeline */}
                 <div className="space-y-2">
                   {interactions.map((item) => (
                     <div
@@ -715,6 +942,9 @@ export default function Clients() {
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <Badge variant="outline" className="text-[10px]">
                             {item.sourceType}
+                          </Badge>
+                          <Badge variant="secondary" className="text-[9px]">
+                            {item.verificationStatus}
                           </Badge>
                           <span className="font-semibold">
                             {item.title || item.sender}
@@ -743,9 +973,42 @@ export default function Clients() {
                 </div>
               </TabsContent>
 
-              {/* Tab 4: Draft Approval & Commitments */}
-              <TabsContent value="drafts" className="pt-3 space-y-4">
-                {/* Commitments */}
+              {/* Tab 4: Opportunities */}
+              <TabsContent value="opportunities" className="pt-3 space-y-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <p className="text-muted-foreground">
+                    Opportunities evaluated for this client.
+                  </p>
+                  <Button asChild size="sm" variant="outline" className="h-7 text-xs">
+                    <Link to="/opportunities">New Feasibility Assessment</Link>
+                  </Button>
+                </div>
+                {opportunities.length === 0 ? (
+                  <p className="text-muted-foreground">
+                    No opportunities logged for this client yet.
+                  </p>
+                ) : (
+                  opportunities.map((opp) => (
+                    <Card key={opp.id} className="p-3 space-y-1 shadow-none">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold">{opp.title}</span>
+                        <Badge variant="outline" className="text-[10px]">
+                          {opp.category.replace("_", " ")}
+                        </Badge>
+                      </div>
+                      <p className="text-muted-foreground">{opp.problemStatement}</p>
+                      {opp.proposedSolution && (
+                        <p>
+                          <strong>Proposed:</strong> {opp.proposedSolution}
+                        </p>
+                      )}
+                    </Card>
+                  ))
+                )}
+              </TabsContent>
+
+              {/* Tab 5: Commitments & Draft Approval */}
+              <TabsContent value="commitments" className="pt-3 space-y-4">
                 <div className="rounded border p-3 space-y-2">
                   <p className="text-xs font-semibold">Pending Commitments</p>
                   <div className="flex items-center gap-2">
@@ -834,7 +1097,6 @@ export default function Clients() {
                   </div>
                 </div>
 
-                {/* Draft Approval Workflow (Never auto-sends) */}
                 <div className="rounded border p-3 space-y-2">
                   <div className="flex items-center justify-between">
                     <p className="text-xs font-semibold">

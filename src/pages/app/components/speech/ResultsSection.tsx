@@ -142,7 +142,7 @@ export const ResultsSection = ({
                     onClick={() => setShowWhy((prev) => !prev)}
                     className="w-full flex items-center justify-between px-2 py-1 text-[10px] font-medium text-muted-foreground hover:text-foreground"
                   >
-                    <span>WHY THIS WORKS</span>
+                    <span>WHY THIS RESPONSE?</span>
                     {showWhy ? (
                       <ChevronUpIcon className="w-3 h-3" />
                     ) : (

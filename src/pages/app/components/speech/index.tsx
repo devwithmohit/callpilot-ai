@@ -20,6 +20,9 @@ import {
   PlusIcon,
   XIcon,
   FileTextIcon,
+  MicIcon,
+  PauseIcon,
+  PlayIcon,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { ModeSwitcher } from "./ModeSwitcher";
@@ -59,6 +62,8 @@ export const SystemAudio = (props: useSystemAudioType) => {
     activePreCallBrief,
     liveSignals,
     liveResearchRecords,
+    pauseSuggestions,
+    setPauseSuggestions,
     refineActiveResponse,
     generatePostCallSummary,
     startNewConversation,
@@ -82,7 +87,7 @@ export const SystemAudio = (props: useSystemAudioType) => {
     scrollAreaRef,
   } = props;
 
-  const { hasActiveLicense, supportsImages } = useApp();
+  const { supportsImages } = useApp();
 
   // View mode toggle
   const [conversationMode, setConversationMode] = useState(false);
@@ -231,26 +236,73 @@ export const SystemAudio = (props: useSystemAudioType) => {
             {/* Header - Mode Switcher + Actions */}
             <div className="flex-shrink-0 p-3 border-b border-border/50">
               <div className="flex items-center justify-between gap-2">
-                {/* Mode Switcher */}
+                {/* Mode Switcher + Audio/Listening Status */}
                 {!setupRequired && (
-                  <ModeSwitcher
-                    isVadMode={isVadMode}
-                    onModeChange={handleModeChange}
-                    disabled={
-                      isRecordingInContinuousMode ||
-                      isProcessing ||
-                      isAIProcessing
-                    }
-                  />
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ModeSwitcher
+                      isVadMode={isVadMode}
+                      onModeChange={handleModeChange}
+                      disabled={
+                        isRecordingInContinuousMode ||
+                        isProcessing ||
+                        isAIProcessing
+                      }
+                    />
+                    <div
+                      className="hidden sm:flex items-center gap-1.5 text-[10px] text-muted-foreground"
+                      title={
+                        capturing
+                          ? "System Audio & Mic VAD active"
+                          : "Audio capture idle"
+                      }
+                    >
+                      <span
+                        className={cn(
+                          "inline-block w-1.5 h-1.5 rounded-full",
+                          capturing
+                            ? "bg-emerald-500 animate-pulse"
+                            : "bg-muted-foreground/40"
+                        )}
+                      />
+                      <HeadphonesIcon className="w-3 h-3" />
+                      <MicIcon className="w-3 h-3" />
+                    </div>
+                  </div>
                 )}
                 {setupRequired && (
                   <h2 className="font-semibold text-sm">Setup Required</h2>
                 )}
 
                 {/* Action Buttons */}
-                <div className="flex items-center gap-1.5 flex-shrink-0">
+                <div className="flex items-center gap-1.5 flex-shrink-0 flex-wrap justify-end">
+                  {/* Pause Suggestions Toggle */}
+                  {!setupRequired && (
+                    <Button
+                      size="sm"
+                      variant={pauseSuggestions ? "default" : "outline"}
+                      onClick={() => setPauseSuggestions((prev) => !prev)}
+                      className={cn(
+                        "h-6 text-[10px] gap-1 px-2",
+                        pauseSuggestions &&
+                          "bg-amber-500/20 text-amber-300 border-amber-500/40 hover:bg-amber-500/30"
+                      )}
+                      title={
+                        pauseSuggestions
+                          ? "Resume live AI suggestions (audio capture stays active)"
+                          : "Pause AI suggestions while keeping audio capture active"
+                      }
+                    >
+                      {pauseSuggestions ? (
+                        <PlayIcon className="w-3 h-3" />
+                      ) : (
+                        <PauseIcon className="w-3 h-3" />
+                      )}
+                      {pauseSuggestions ? "Paused" : "Pause AI"}
+                    </Button>
+                  )}
+
                   {/* Screenshot Button */}
-                  {hasActiveLicense && !setupRequired && supportsImages && (
+                  {!setupRequired && supportsImages && (
                     <Button
                       size="sm"
                       variant={screenshotImage ? "default" : "outline"}

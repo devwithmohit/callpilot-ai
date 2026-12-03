@@ -33,6 +33,11 @@ export const QuickActions = ({
   setShow,
 }: QuickActionsProps) => {
   const [newAction, setNewAction] = useState("");
+  const [showAll, setShowAll] = useState(false);
+
+  const visibleActions =
+    isManaging || showAll ? actions : actions.slice(0, 4);
+  const hiddenCount = Math.max(0, actions.length - 4);
 
   const handleAdd = () => {
     onAddAction(newAction.trim());
@@ -78,7 +83,7 @@ export const QuickActions = ({
 
       {show && (
         <div className="flex flex-wrap gap-1.5 items-center">
-          {actions.map((action) => (
+          {visibleActions.map((action) => (
             <button
               key={action}
               type="button"
@@ -94,7 +99,16 @@ export const QuickActions = ({
               )}
             >
               {action}
-              {isManaging && (
+              {!isManaging && hiddenCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowAll((prev) => !prev)}
+              className="inline-flex items-center px-2 py-1 rounded-full text-[10px] font-medium border border-border/50 text-muted-foreground hover:text-foreground"
+            >
+              {showAll ? "Less" : `+${hiddenCount} more`}
+            </button>
+          )}
+          {isManaging && (
                 <button
                   type="button"
                   onClick={(e) => {
@@ -109,6 +123,15 @@ export const QuickActions = ({
             </button>
           ))}
 
+          {!isManaging && hiddenCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowAll((prev) => !prev)}
+              className="inline-flex items-center px-2 py-1 rounded-full text-[10px] font-medium border border-border/50 text-muted-foreground hover:text-foreground"
+            >
+              {showAll ? "Less" : `+${hiddenCount} more`}
+            </button>
+          )}
           {isManaging && (
             <div className="flex gap-1.5 items-center">
               <Input
