@@ -161,3 +161,89 @@ test("generatePreCallBrief and buildNegotiationGuidance enforce guardrails", () 
   const memCtx = buildTargetedMemoryContext({ client: SAMPLE_CLIENT });
   assert.match(memCtx, /Priya Sharma/);
 });
+
+test("balanced orchestrator skips trivial filler and respects pauseSuggestions", () => {
+  const paused = routeConversationTurn({
+    utterance: "[Client]: What is your pricing?",
+    turnCount: 3,
+    hasActiveClient: true,
+    isReturningClient: true,
+    pauseSuggestions: true,
+  });
+  assert.equal(paused.route, "paused");
+  assert.equal(paused.shouldInvokeLlm, false);
+
+  const filler = routeConversationTurn({
+    utterance: "[Client]: yeah okay.",
+    turnCount: 4,
+    hasActiveClient: true,
+    isReturningClient: true,
+  });
+  assert.equal(filler.route, "silent_skip");
+  assert.equal(filler.shouldInvokeLlm, false);
+});
+
+test("buildTargetedMemoryContext enforces strict client_id isolation", () => {
+  const ctx = buildTargetedMemoryContext({
+    client: SAMPLE_CLIENT,
+    interactions: [
+      {
+        id: "int_1",
+        clientId: "cli_acme",
+        sourceType: "email",
+        sender: "Priya",
+        title: "Acme Scope",
+        content: "Need QuickBooks sync",
+        confidence: "high",
+        verificationStatus: "client_statement",
+        sourceRef: "email",
+        occurredAt: 1700000000000,
+        createdAt: 1700000000000,
+        updatedAt: 1700000000000,
+      },
+      {
+        id: "int_other",
+        clientId: "cli_other",
+        sourceType: "email",
+        sender: "Other",
+        title: "Secret Other Client",
+        content: "Confidential other client data",
+        confidence: "high",
+        verificationStatus: "client_statement",
+        sourceRef: "email",
+        occurredAt: 1700000000000,
+        createdAt: 1700000000000,
+        updatedAt: 1700000000000,
+      },
+    ],
+    commitments: [
+      {
+        id: "c_1",
+        clientId: "cli_acme",
+        conversationId: "",
+        owner: "me",
+        description: "Send Acme audit doc",
+        status: "pending",
+        dueDate: "",
+        createdAt: 1700000000000,
+        updatedAt: 1700000000000,
+      },
+      {
+        id: "c_other",
+        clientId: "cli_other",
+        conversationId: "",
+        owner: "me",
+        description: "Secret other commitment",
+        status: "pending",
+        dueDate: "",
+        createdAt: 1700000000000,
+        updatedAt: 1700000000000,
+      },
+    ],
+  });
+
+  assert.match(ctx, /Acme Scope/);
+  assert.match(ctx, /Send Acme audit doc/);
+  assert.ok(!ctx.includes("Secret Other Client"));
+  assert.ok(!ctx.includes("Secret other commitment"));
+});

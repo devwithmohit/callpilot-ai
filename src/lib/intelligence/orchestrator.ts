@@ -11,6 +11,8 @@ import {
 import { buildRelationshipGuidance } from "./relationship.ts";
 
 export type OrchestratorRoute =
+  | "paused"
+  | "silent_skip"
   | "rapport_light"
   | "discovery_deep"
   | "technical_research"
@@ -20,6 +22,7 @@ export type OrchestratorRoute =
 
 export interface OrchestratorPlan {
   route: OrchestratorRoute;
+  shouldInvokeLlm: boolean;
   intentResult: IntentDetectionResult;
   shouldRunWebResearch: boolean;
   includeClientMemory: boolean;
@@ -30,16 +33,55 @@ export interface OrchestratorPlan {
   guidanceBlock: string;
 }
 
+const TRIVIAL_FILLER_RE =
+  /^(?:uh+[\s-]*huh|mm+[\s-]*hm+|yeah|yep|yup|ok(?:ay)?|right|sure|got it|i see|makes sense|hm+|ah+|oh+)(?:[\s,.]*(?:uh+[\s-]*huh|mm+[\s-]*hm+|yeah|yep|yup|ok(?:ay)?|right|sure|got it|i see|makes sense|hm+|ah+|oh+))*[.!?\s]*$/i;
+
 export function routeConversationTurn(params: {
   utterance: string;
   turnCount: number;
   hasActiveClient: boolean;
   isReturningClient: boolean;
+  pauseSuggestions?: boolean;
 }): OrchestratorPlan {
+  const cleaned = params.utterance.replace(/^\[(Client|You)\]:\s*/i, "").trim();
   const intentResult = detectContextAndIntent(
     params.utterance,
     params.turnCount
   );
+
+  if (params.pauseSuggestions) {
+    return {
+      route: "paused",
+      shouldInvokeLlm: false,
+      intentResult,
+      shouldRunWebResearch: false,
+      includeClientMemory: false,
+      includePlaybook: false,
+      includeNegotiationModule: false,
+      includeOpportunityModule: false,
+      recommendedMaxTokens: 0,
+      guidanceBlock: "",
+    };
+  }
+
+  if (
+    TRIVIAL_FILLER_RE.test(cleaned) ||
+    (cleaned.length < 10 && !cleaned.includes("?"))
+  ) {
+    return {
+      route: "silent_skip",
+      shouldInvokeLlm: false,
+      intentResult,
+      shouldRunWebResearch: false,
+      includeClientMemory: false,
+      includePlaybook: false,
+      includeNegotiationModule: false,
+      includeOpportunityModule: false,
+      recommendedMaxTokens: 0,
+      guidanceBlock: "",
+    };
+  }
+
   const { primaryIntent, intents, isDirectBusinessStyle, needsTechnicalVerification } =
     intentResult;
 
@@ -69,6 +111,8 @@ export function routeConversationTurn(params: {
   });
 
   const routeInstructions: Record<OrchestratorRoute, string> = {
+    paused: "",
+    silent_skip: "",
     rapport_light:
       "ORCHESTRATOR ROUTE (Lightweight Rapport): Give a warm, natural greeting and 1 concise agenda/discovery question. Skip heavy product pitching or web research.",
     discovery_deep:
@@ -96,6 +140,7 @@ export function routeConversationTurn(params: {
 
   return {
     route,
+    shouldInvokeLlm: true,
     intentResult,
     shouldRunWebResearch,
     includeClientMemory: params.hasActiveClient && route !== "rapport_light",
@@ -148,8 +193,9 @@ export function buildTargetedMemoryContext(params: {
     );
   }
 
+  const targetClientId = params.client?.id;
   const pending = (params.commitments || []).filter(
-    (cm) => cm.status === "pending"
+    (cm) => cm.status === "pending" && (!targetClientId || cm.clientId === targetClientId)
   );
   if (pending.length > 0) {
     sections.push(
@@ -160,10 +206,9 @@ export function buildTargetedMemoryContext(params: {
     );
   }
 
-  const recentInteractions = (params.interactions || []).slice(
-    0,
-    params.maxInteractions ?? 4
-  );
+  const recentInteractions = (params.interactions || [])
+    .filter((i) => !targetClientId || i.clientId === targetClientId)
+    .slice(0, params.maxInteractions ?? 4);
   if (recentInteractions.length > 0) {
     sections.push(
       `RECENT OMNICHANNEL INTERACTIONS (STRICTLY THIS CLIENT):\n${recentInteractions

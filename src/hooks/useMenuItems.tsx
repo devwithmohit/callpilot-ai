@@ -3,7 +3,6 @@ import {
   UsersIcon,
   BookOpenIcon,
   HistoryIcon,
-  LightbulbIcon,
   SparklesIcon,
   MessageSquareCodeIcon,
   AudioLinesIcon,
@@ -39,11 +38,6 @@ export const useMenuItems = () => {
       href: "/chats",
     },
     {
-      icon: LightbulbIcon,
-      label: "Opportunities",
-      href: "/opportunities",
-    },
-    {
       icon: SparklesIcon,
       label: "Communication Insights",
       href: "/insights",
@@ -61,7 +55,7 @@ export const useMenuItems = () => {
     {
       icon: CpuIcon,
       label: "AI Providers",
-      href: "/settings",
+      href: "/dev-space",
     },
     {
       icon: KeyboardIcon,

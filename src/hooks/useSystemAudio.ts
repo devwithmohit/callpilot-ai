@@ -186,6 +186,11 @@ export function useSystemAudio() {
   const [liveResearchRecords, setLiveResearchRecords] = useState<
     ResearchRecord[]
   >([]);
+  const [pauseSuggestions, setPauseSuggestions] = useState<boolean>(false);
+  const pauseSuggestionsRef = useRef<boolean>(false);
+  useEffect(() => {
+    pauseSuggestionsRef.current = pauseSuggestions;
+  }, [pauseSuggestions]);
   const activeInteractionsRef = useRef<ClientInteraction[]>([]);
   const activeCommitmentsRef = useRef<ClientCommitment[]>([]);
   const liveResearchRecordsRef = useRef<ResearchRecord[]>([]);
@@ -665,8 +670,27 @@ export function useSystemAudio() {
                       activeClient?.lastConversationSummary?.trim() ||
                         activeInteractionsRef.current.length > 0
                     ),
+                    pauseSuggestions: pauseSuggestionsRef.current,
                   });
                   setLiveSignals(plan.intentResult.signals);
+                  if (!plan.shouldInvokeLlm) {
+                    const timestamp = Date.now();
+                    setConversation((prev) => ({
+                      ...prev,
+                      messages: [
+                        {
+                          id: generateMessageId("user", timestamp),
+                          role: "user" as const,
+                          source: "client" as const,
+                          content: attributedClientText,
+                          timestamp,
+                        },
+                        ...prev.messages,
+                      ],
+                      updatedAt: timestamp,
+                    }));
+                    return;
+                  }
 
                   if (plan.shouldRunWebResearch) {
                     runSelectiveWebResearch({
@@ -1797,6 +1821,8 @@ export function useSystemAudio() {
     activePreCallBrief,
     liveSignals,
     liveResearchRecords,
+    pauseSuggestions,
+    setPauseSuggestions,
     refineActiveResponse,
     generatePostCallSummary,
     startNewConversation,

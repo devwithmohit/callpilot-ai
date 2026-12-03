@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useParams } from "react-router-dom";
 import { PageLayout } from "@/layouts";
 import {
   Badge,
@@ -134,6 +135,7 @@ const CLIENT_FIELDS: Array<{
 ];
 
 export default function Clients() {
+  const { clientId: routeClientId } = useParams<{ clientId?: string }>();
   const [clients, setClients] = useState<ClientMemoryRecord[]>([]);
   const [selectedId, setSelectedId] = useState<string>("");
   const [form, setForm] = useState<Omit<ClientMemoryRecord, "id" | "updatedAt">>({
@@ -200,11 +202,18 @@ export default function Clients() {
 
   useEffect(() => {
     loadClients().then((records) => {
+      if (routeClientId) {
+        const match = records.find((c) => c.id === routeClientId);
+        if (match) {
+          selectRecord(match);
+          return;
+        }
+      }
       if (records.length > 0 && !selectedId) {
         selectRecord(records[0]);
       }
     });
-  }, []);
+  }, [routeClientId]);
 
   const selectRecord = (record: ClientMemoryRecord) => {
     setSelectedId(record.id);
