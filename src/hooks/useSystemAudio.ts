@@ -25,12 +25,20 @@ import {
   deleteClientMemory,
   getMyPlaybook,
   savePostCallReport,
+  listClientInteractions,
+  listClientCommitments,
+  saveResearchRecord,
 } from "@/lib";
 import { Message, MessageSource } from "@/types/completion";
 import {
   PreCallContext,
   SalesHudState,
   ClientMemoryRecord,
+  ClientInteraction,
+  ClientCommitment,
+  PreCallBrief,
+  ResearchRecord,
+  SignalDetection,
   DEFAULT_PRE_CALL_CONTEXT,
   DEFAULT_MY_PLAYBOOK,
   SALES_PRECALL_STORAGE_KEY,
@@ -48,6 +56,14 @@ import {
   isAcousticEcho,
   RecentClientTurn,
 } from "@/lib/sales-hud";
+import {
+  routeConversationTurn,
+  buildTargetedMemoryContext,
+  buildNegotiationGuidance,
+  classifyOpportunity,
+  generatePreCallBrief,
+  runSelectiveWebResearch,
+} from "@/lib/intelligence";
 
 // VAD Configuration interface matching Rust
 export interface VadConfig {
@@ -164,6 +180,18 @@ export function useSystemAudio() {
   const [salesHudState, setSalesHudState] = useState<SalesHudState>(
     createInitialHudState
   );
+  const [activePreCallBrief, setActivePreCallBrief] =
+    useState<PreCallBrief | null>(null);
+  const [liveSignals, setLiveSignals] = useState<SignalDetection[]>([]);
+  const [liveResearchRecords, setLiveResearchRecords] = useState<
+    ResearchRecord[]
+  >([]);
+  const activeInteractionsRef = useRef<ClientInteraction[]>([]);
+  const activeCommitmentsRef = useRef<ClientCommitment[]>([]);
+  const liveResearchRecordsRef = useRef<ResearchRecord[]>([]);
+  useEffect(() => {
+    liveResearchRecordsRef.current = liveResearchRecords;
+  }, [liveResearchRecords]);
   const preCallContextRef = useRef<PreCallContext>(preCallContext);
   useEffect(() => {
     preCallContextRef.current = preCallContext;
@@ -397,6 +425,30 @@ export function useSystemAudio() {
       .catch((err) => console.warn("Failed to load My Playbook:", err));
   }, []);
 
+  // Load Layer 3 targeted interactions, commitments, and Pre-Call Brief when activeClientId changes
+  useEffect(() => {
+    const clientId = preCallContext.activeClientId;
+    if (!clientId) {
+      activeInteractionsRef.current = [];
+      activeCommitmentsRef.current = [];
+      setActivePreCallBrief(null);
+      return;
+    }
+    const client = clientMemories.find((c) => c.id === clientId);
+    Promise.all([
+      listClientInteractions(clientId, 10).catch(() => []),
+      listClientCommitments(clientId).catch(() => []),
+    ]).then(([interactions, commitments]) => {
+      activeInteractionsRef.current = interactions;
+      activeCommitmentsRef.current = commitments;
+      if (client) {
+        setActivePreCallBrief(
+          generatePreCallBrief({ client, interactions, commitments })
+        );
+      }
+    });
+  }, [preCallContext.activeClientId, clientMemories]);
+
   // Load quick actions from localStorage on mount
   useEffect(() => {
     const savedActions = safeLocalStorage.getItem(
@@ -605,10 +657,82 @@ export function useSystemAudio() {
                   const activeClient = clientMemoriesRef.current.find(
                     (c) => c.id === preCallContextRef.current.activeClientId
                   );
+                  const plan = routeConversationTurn({
+                    utterance: mergedClientText,
+                    turnCount: conversationMessagesRef.current.length,
+                    hasActiveClient: Boolean(activeClient),
+                    isReturningClient: Boolean(
+                      activeClient?.lastConversationSummary?.trim() ||
+                        activeInteractionsRef.current.length > 0
+                    ),
+                  });
+                  setLiveSignals(plan.intentResult.signals);
+
+                  if (plan.shouldRunWebResearch) {
+                    runSelectiveWebResearch({
+                      query: mergedClientText,
+                      client: activeClient,
+                    })
+                      .then((recs) => {
+                        if (recs.length > 0) {
+                          setLiveResearchRecords((prev) =>
+                            [...recs, ...prev].slice(0, 6)
+                          );
+                          recs.forEach((r) =>
+                            saveResearchRecord(r).catch(() => {})
+                          );
+                        }
+                      })
+                      .catch(() => {});
+                  }
+
+                  const targetedMemoryContext = plan.includeClientMemory
+                    ? buildTargetedMemoryContext({
+                        client: activeClient,
+                        interactions: activeInteractionsRef.current,
+                        commitments: activeCommitmentsRef.current,
+                      })
+                    : undefined;
+                  const negotiationGuidance = plan.includeNegotiationModule
+                    ? buildNegotiationGuidance(preCallContextRef.current.playbook)
+                    : undefined;
+                  const opportunityGuidance =
+                    plan.includeOpportunityModule &&
+                    preCallContextRef.current.playbook
+                      ? `OPPORTUNITY CLASSIFICATION: ${
+                          classifyOpportunity(
+                            mergedClientText,
+                            preCallContextRef.current.playbook
+                          ).label
+                        } — ${
+                          classifyOpportunity(
+                            mergedClientText,
+                            preCallContextRef.current.playbook
+                          ).guidance
+                        }`
+                      : undefined;
+                  const webResearchContext =
+                    liveResearchRecordsRef.current.length > 0
+                      ? `VERIFIED WEB RESEARCH REFERENCES:\n${liveResearchRecordsRef.current
+                          .slice(0, 2)
+                          .map(
+                            (r) =>
+                              `- ${r.sourceTitle} (${r.sourceUrl}): ${r.supportingEvidence.slice(0, 180)}`
+                          )
+                          .join("\n")}`
+                      : undefined;
+
                   const effectiveSystemPrompt = buildSalesCoPilotPrompt(
                     basePrompt,
                     preCallContextRef.current,
-                    activeClient
+                    activeClient,
+                    {
+                      orchestratorGuidance: plan.guidanceBlock,
+                      targetedMemoryContext,
+                      negotiationGuidance,
+                      opportunityGuidance,
+                      webResearchContext,
+                    }
                   );
 
                   const previousMessages =
@@ -834,6 +958,16 @@ export function useSystemAudio() {
     const activeClient = clientMemoriesRef.current.find(
       (c) => c.id === preCallContextRef.current.activeClientId
     );
+    if (action === "Research This Question" && lastTranscription.trim()) {
+      const recs = await runSelectiveWebResearch({
+        query: lastTranscription,
+        client: activeClient,
+      }).catch(() => []);
+      if (recs.length > 0) {
+        setLiveResearchRecords((prev) => [...recs, ...prev].slice(0, 6));
+        recs.forEach((r) => saveResearchRecord(r).catch(() => {}));
+      }
+    }
     const effectiveSystemPrompt = buildSalesCoPilotPrompt(
       basePrompt,
       preCallContextRef.current,
@@ -1660,6 +1794,9 @@ export function useSystemAudio() {
     selectClientMemory,
     deleteSavedClientMemory,
     salesHudState,
+    activePreCallBrief,
+    liveSignals,
+    liveResearchRecords,
     refineActiveResponse,
     generatePostCallSummary,
     startNewConversation,

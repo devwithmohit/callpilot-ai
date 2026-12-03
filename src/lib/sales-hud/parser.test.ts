@@ -64,6 +64,7 @@ test("extractHudFromStream parses trailing <hud> block and strips it from markdo
       timeline: "Unknown",
       interestLevel: "Unknown",
       serviceFit: "Unknown",
+      opportunityStatus: "Unknown",
     },
     checklist: {
       problem: true,

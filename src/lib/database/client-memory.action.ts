@@ -5,9 +5,35 @@ interface DbClientMemory {
   id: string;
   client_name: string;
   client_company: string;
+  designation?: string;
+  country?: string;
+  timezone?: string;
+  business_model?: string;
   website: string;
+  linkedin_url?: string;
   industry: string;
   client_role: string;
+  company_services?: string;
+  business_objectives?: string;
+  current_workflows?: string;
+  existing_tech_stack?: string;
+  operational_challenges?: string;
+  constraints?: string;
+  automation_opportunities?: string;
+  competitors?: string;
+  business_priorities?: string;
+  communication_preferences?: string;
+  discussed_topics?: string;
+  relationship_context?: string;
+  questions_concerns?: string;
+  deal_stage?: string;
+  previous_meeting_outcomes?: string;
+  opportunity_status?: string;
+  proposed_solutions?: string;
+  technical_feasibility?: string;
+  commercial_value?: string;
+  unknown_requirements?: string;
+  follow_up_actions?: string;
   why_we_reached_out: string;
   initial_context: string;
   client_pain_points: string;
@@ -28,9 +54,35 @@ function mapRow(row: DbClientMemory): ClientMemoryRecord {
     id: row.id,
     clientName: row.client_name ?? "",
     clientCompany: row.client_company ?? "",
+    designation: row.designation ?? "",
+    country: row.country ?? "",
+    timezone: row.timezone ?? "",
+    businessModel: row.business_model ?? "",
     website: row.website ?? "",
+    linkedinUrl: row.linkedin_url ?? "",
     industry: row.industry ?? "",
     clientRole: row.client_role ?? "",
+    companyServices: row.company_services ?? "",
+    businessObjectives: row.business_objectives ?? "",
+    currentWorkflows: row.current_workflows ?? "",
+    existingTechStack: row.existing_tech_stack ?? "",
+    operationalChallenges: row.operational_challenges ?? "",
+    constraints: row.constraints ?? "",
+    automationOpportunities: row.automation_opportunities ?? "",
+    competitors: row.competitors ?? "",
+    businessPriorities: row.business_priorities ?? "",
+    communicationPreferences: row.communication_preferences ?? "",
+    discussedTopics: row.discussed_topics ?? "",
+    relationshipContext: row.relationship_context ?? "",
+    questionsConcerns: row.questions_concerns ?? "",
+    dealStage: row.deal_stage ?? "1",
+    previousMeetingOutcomes: row.previous_meeting_outcomes ?? "",
+    opportunityStatus: row.opportunity_status ?? "Unknown",
+    proposedSolutions: row.proposed_solutions ?? "",
+    technicalFeasibility: row.technical_feasibility ?? "",
+    commercialValue: row.commercial_value ?? "",
+    unknownRequirements: row.unknown_requirements ?? "",
+    followUpActions: row.follow_up_actions ?? "",
     whyWeReachedOut: row.why_we_reached_out ?? "",
     initialContext: row.initial_context ?? "",
     clientPainPoints: row.client_pain_points ?? "",
@@ -55,6 +107,22 @@ export async function listClientMemories(): Promise<ClientMemoryRecord[]> {
   return rows.map(mapRow);
 }
 
+export async function searchClientMemories(
+  query: string
+): Promise<ClientMemoryRecord[]> {
+  const trimmed = query.trim();
+  if (!trimmed) return listClientMemories();
+  const db = await getDatabase();
+  const like = `%${trimmed}%`;
+  const rows = await db.select<DbClientMemory[]>(
+    `SELECT * FROM client_memories
+     WHERE client_name LIKE ? OR client_company LIKE ? OR industry LIKE ? OR client_pain_points LIKE ?
+     ORDER BY updated_at DESC`,
+    [like, like, like, like]
+  );
+  return rows.map(mapRow);
+}
+
 export async function getClientMemoryById(
   id: string
 ): Promise<ClientMemoryRecord | null> {
@@ -74,18 +142,50 @@ export async function upsertClientMemory(
   const updatedAt = record.updatedAt || Date.now();
   await db.execute(
     `INSERT INTO client_memories (
-      id, client_name, client_company, website, industry, client_role,
+      id, client_name, client_company, designation, country, timezone, business_model,
+      website, linkedin_url, industry, client_role, company_services, business_objectives,
+      current_workflows, existing_tech_stack, operational_challenges, constraints,
+      automation_opportunities, competitors, business_priorities, communication_preferences,
+      discussed_topics, relationship_context, questions_concerns, deal_stage,
+      previous_meeting_outcomes, opportunity_status, proposed_solutions,
+      technical_feasibility, commercial_value, unknown_requirements, follow_up_actions,
       why_we_reached_out, initial_context, client_pain_points, client_requirements,
       budget_info, decision_authority, previous_objections, client_interests,
       my_previous_commitments, client_execution_notes, last_conversation_summary,
       call_goal, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       client_name = excluded.client_name,
       client_company = excluded.client_company,
+      designation = excluded.designation,
+      country = excluded.country,
+      timezone = excluded.timezone,
+      business_model = excluded.business_model,
       website = excluded.website,
+      linkedin_url = excluded.linkedin_url,
       industry = excluded.industry,
       client_role = excluded.client_role,
+      company_services = excluded.company_services,
+      business_objectives = excluded.business_objectives,
+      current_workflows = excluded.current_workflows,
+      existing_tech_stack = excluded.existing_tech_stack,
+      operational_challenges = excluded.operational_challenges,
+      constraints = excluded.constraints,
+      automation_opportunities = excluded.automation_opportunities,
+      competitors = excluded.competitors,
+      business_priorities = excluded.business_priorities,
+      communication_preferences = excluded.communication_preferences,
+      discussed_topics = excluded.discussed_topics,
+      relationship_context = excluded.relationship_context,
+      questions_concerns = excluded.questions_concerns,
+      deal_stage = excluded.deal_stage,
+      previous_meeting_outcomes = excluded.previous_meeting_outcomes,
+      opportunity_status = excluded.opportunity_status,
+      proposed_solutions = excluded.proposed_solutions,
+      technical_feasibility = excluded.technical_feasibility,
+      commercial_value = excluded.commercial_value,
+      unknown_requirements = excluded.unknown_requirements,
+      follow_up_actions = excluded.follow_up_actions,
       why_we_reached_out = excluded.why_we_reached_out,
       initial_context = excluded.initial_context,
       client_pain_points = excluded.client_pain_points,
@@ -103,9 +203,35 @@ export async function upsertClientMemory(
       record.id,
       record.clientName ?? "",
       record.clientCompany ?? "",
+      record.designation ?? "",
+      record.country ?? "",
+      record.timezone ?? "",
+      record.businessModel ?? "",
       record.website ?? "",
+      record.linkedinUrl ?? "",
       record.industry ?? "",
       record.clientRole ?? "",
+      record.companyServices ?? "",
+      record.businessObjectives ?? "",
+      record.currentWorkflows ?? "",
+      record.existingTechStack ?? "",
+      record.operationalChallenges ?? "",
+      record.constraints ?? "",
+      record.automationOpportunities ?? "",
+      record.competitors ?? "",
+      record.businessPriorities ?? "",
+      record.communicationPreferences ?? "",
+      record.discussedTopics ?? "",
+      record.relationshipContext ?? "",
+      record.questionsConcerns ?? "",
+      record.dealStage ?? "1",
+      record.previousMeetingOutcomes ?? "",
+      record.opportunityStatus ?? "Unknown",
+      record.proposedSolutions ?? "",
+      record.technicalFeasibility ?? "",
+      record.commercialValue ?? "",
+      record.unknownRequirements ?? "",
+      record.followUpActions ?? "",
       record.whyWeReachedOut ?? "",
       record.initialContext ?? "",
       record.clientPainPoints ?? "",
@@ -134,6 +260,8 @@ export async function appendClientExecutionNotes(
       | "previousObjections"
       | "myPreviousCommitments"
       | "callGoal"
+      | "followUpActions"
+      | "unknownRequirements"
     >
   >
 ): Promise<ClientMemoryRecord | null> {
@@ -167,6 +295,10 @@ export async function appendClientExecutionNotes(
           : updates.myPreviousCommitments.trim()
         : existing.myPreviousCommitments,
     callGoal: updates?.callGoal?.trim() || existing.callGoal,
+    followUpActions:
+      updates?.followUpActions?.trim() || existing.followUpActions,
+    unknownRequirements:
+      updates?.unknownRequirements?.trim() || existing.unknownRequirements,
     updatedAt: Date.now(),
   });
 }

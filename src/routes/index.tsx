@@ -3,6 +3,7 @@ import {
   Dashboard,
   Clients,
   Playbook,
+  Opportunities,
   Insights,
   App,
   SystemPrompts,
@@ -26,6 +27,7 @@ export default function AppRoutes() {
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/clients" element={<Clients />} />
           <Route path="/playbook" element={<Playbook />} />
+          <Route path="/opportunities" element={<Opportunities />} />
           <Route path="/insights" element={<Insights />} />
           <Route path="/chats" element={<Chats />} />
           <Route path="/system-prompts" element={<SystemPrompts />} />

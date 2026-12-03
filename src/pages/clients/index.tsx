@@ -4,36 +4,89 @@ import {
   Badge,
   Button,
   Card,
+  CopyButton,
   Input,
   Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
   Textarea,
 } from "@/components";
 import {
+  addClientInteraction,
+  deleteClientCommitment,
+  deleteClientInteraction,
   deleteClientMemory,
+  deleteDraftMessage,
+  listClientCommitments,
+  listClientInteractions,
   listClientMemories,
-  upsertClientMemory,
+  listDraftMessages,
   safeLocalStorage,
+  saveDraftMessage,
+  upsertClientCommitment,
+  upsertClientMemory,
 } from "@/lib";
+import { generatePreCallBrief, parseImportedFile } from "@/lib/intelligence";
 import {
+  ClientCommitment,
+  ClientInteraction,
   ClientMemoryRecord,
   DEFAULT_PRE_CALL_CONTEXT,
+  DraftMessage,
+  InteractionSourceType,
   SALES_PRECALL_STORAGE_KEY,
 } from "@/lib/sales-hud";
 import {
+  CheckCircle2Icon,
   CheckIcon,
+  FileUpIcon,
   PhoneCallIcon,
   PlusIcon,
   SearchIcon,
   Trash2Icon,
   UserIcon,
 } from "lucide-react";
+import moment from "moment";
 
 const EMPTY_CLIENT: Omit<ClientMemoryRecord, "id" | "updatedAt"> = {
   clientName: "",
   clientCompany: "",
+  designation: "",
+  country: "",
+  timezone: "",
+  businessModel: "",
   website: "",
+  linkedinUrl: "",
   industry: "",
   clientRole: "",
+  companyServices: "",
+  businessObjectives: "",
+  currentWorkflows: "",
+  existingTechStack: "",
+  operationalChallenges: "",
+  constraints: "",
+  automationOpportunities: "",
+  competitors: "",
+  businessPriorities: "",
+  communicationPreferences: "",
+  discussedTopics: "",
+  relationshipContext: "",
+  questionsConcerns: "",
+  dealStage: "1",
+  previousMeetingOutcomes: "",
+  opportunityStatus: "Unknown",
+  proposedSolutions: "",
+  technicalFeasibility: "",
+  commercialValue: "",
+  unknownRequirements: "",
+  followUpActions: "",
   whyWeReachedOut: "",
   initialContext: "",
   clientPainPoints: "",
@@ -48,27 +101,34 @@ const EMPTY_CLIENT: Omit<ClientMemoryRecord, "id" | "updatedAt"> = {
   callGoal: "",
 };
 
+type ClientFieldKey = keyof typeof EMPTY_CLIENT;
+
 const CLIENT_FIELDS: Array<{
-  key: keyof typeof EMPTY_CLIENT;
+  key: ClientFieldKey;
   label: string;
   placeholder: string;
   multiline?: boolean;
 }> = [
   { key: "clientName", label: "Client Name", placeholder: "e.g., Sarah Jenkins" },
   { key: "clientCompany", label: "Company", placeholder: "e.g., Acme Logistics" },
-  { key: "website", label: "Website", placeholder: "https://..." },
+  { key: "designation", label: "Designation", placeholder: "VP Engineering, Founder..." },
   { key: "industry", label: "Industry", placeholder: "SaaS, Logistics, FinTech..." },
-  { key: "clientRole", label: "Client Role / Title", placeholder: "VP Engineering, Founder..." },
-  { key: "callGoal", label: "Call Goal", placeholder: "Book technical discovery / Agree on 2-week paid pilot" },
-  { key: "whyWeReachedOut", label: "Why We Reached Out", placeholder: "Inbound inquiry / LinkedIn outreach / Referral...", multiline: true },
-  { key: "initialContext", label: "Initial Context", placeholder: "Background context before first call...", multiline: true },
-  { key: "clientPainPoints", label: "Pain Points", placeholder: "Slow manual ops, high churn, legacy API bottleneck...", multiline: true },
-  { key: "clientRequirements", label: "Requirements", placeholder: "Must integrate with HubSpot, Windows desktop support...", multiline: true },
-  { key: "budgetInfo", label: "Budget Info", placeholder: "$8k-$15k pilot, Q2 budget approved..." },
-  { key: "decisionAuthority", label: "Decision Authority", placeholder: "Final signer / Needs CTO sign-off..." },
-  { key: "previousObjections", label: "Previous Objections", placeholder: "Timeline concern, security review...", multiline: true },
-  { key: "clientInterests", label: "Client Interests", placeholder: "Interested in AI workflow automation...", multiline: true },
-  { key: "myPreviousCommitments", label: "My Previous Commitments", placeholder: "Promised architecture diagram by Thursday...", multiline: true },
+  { key: "country", label: "Country", placeholder: "USA, UK, UAE..." },
+  { key: "timezone", label: "Time Zone", placeholder: "EST / UTC-5" },
+  { key: "businessModel", label: "Business Model", placeholder: "B2B SaaS, Marketplace..." },
+  { key: "website", label: "Website", placeholder: "https://..." },
+  { key: "linkedinUrl", label: "LinkedIn URL", placeholder: "https://linkedin.com/in/..." },
+  { key: "callGoal", label: "Meeting / Call Goal", placeholder: "Agree on 2-week paid discovery" },
+  { key: "existingTechStack", label: "Existing Tech Stack", placeholder: "React, Node, Postgres, HubSpot..." },
+  { key: "budgetInfo", label: "Budget Info", placeholder: "$8k-$15k pilot..." },
+  { key: "decisionAuthority", label: "Decision Authority", placeholder: "Final signer / CTO sign-off..." },
+  { key: "communicationPreferences", label: "Communication Preferences", placeholder: "Direct, concise, bullet-first..." },
+  { key: "whyWeReachedOut", label: "Why We Reached Out", placeholder: "Inbound inquiry / Referral...", multiline: true },
+  { key: "clientPainPoints", label: "Pain Points & Operational Challenges", placeholder: "Manual CSV work, slow onboarding...", multiline: true },
+  { key: "clientRequirements", label: "Requirements & Constraints", placeholder: "SOC2, HubSpot sync, timeline constraints...", multiline: true },
+  { key: "previousObjections", label: "Previous Objections & Concerns", placeholder: "Pricing, onboarding timeline...", multiline: true },
+  { key: "myPreviousCommitments", label: "Commitments Made", placeholder: "Send architecture diagram by Friday...", multiline: true },
+  { key: "unknownRequirements", label: "Unknown Requirements", placeholder: "API rate limits, SSO provider...", multiline: true },
   { key: "lastConversationSummary", label: "Last Conversation Summary", placeholder: "Auto-updated after End Call & Analyze...", multiline: true },
   { key: "clientExecutionNotes", label: "Running Execution Notes", placeholder: "Timestamped notes across calls...", multiline: true },
 ];
@@ -81,19 +141,61 @@ export default function Clients() {
   });
   const [search, setSearch] = useState("");
   const [saving, setSaving] = useState(false);
-  const [activeOverlayClientId, setActiveOverlayClientId] = useState<string>(() => {
-    try {
-      const raw = safeLocalStorage.getItem(SALES_PRECALL_STORAGE_KEY);
-      return raw ? JSON.parse(raw).activeClientId || "" : "";
-    } catch {
-      return "";
+
+  // Layer 3 Omnichannel Interactions, Commitments & Drafts (strictly scoped to selectedId)
+  const [interactions, setInteractions] = useState<ClientInteraction[]>([]);
+  const [commitments, setCommitments] = useState<ClientCommitment[]>([]);
+  const [drafts, setDrafts] = useState<DraftMessage[]>([]);
+
+  const [noteSourceType, setNoteSourceType] =
+    useState<InteractionSourceType>("manual_note");
+  const [noteSender, setNoteSender] = useState("");
+  const [noteTitle, setNoteTitle] = useState("");
+  const [noteContent, setNoteContent] = useState("");
+
+  const [newCommitmentDesc, setNewCommitmentDesc] = useState("");
+  const [newCommitmentOwner, setNewCommitmentOwner] = useState<"me" | "client">(
+    "me"
+  );
+
+  const [draftChannel, setDraftChannel] = useState<"email" | "whatsapp" | "linkedin">(
+    "email"
+  );
+  const [draftSubject, setDraftSubject] = useState("");
+  const [draftBody, setDraftBody] = useState("");
+
+  const [activeOverlayClientId, setActiveOverlayClientId] = useState<string>(
+    () => {
+      try {
+        const raw = safeLocalStorage.getItem(SALES_PRECALL_STORAGE_KEY);
+        return raw ? JSON.parse(raw).activeClientId || "" : "";
+      } catch {
+        return "";
+      }
     }
-  });
+  );
 
   const loadClients = async () => {
     const records = await listClientMemories();
     setClients(records);
     return records;
+  };
+
+  const loadClientScopedData = async (clientId: string) => {
+    if (!clientId) {
+      setInteractions([]);
+      setCommitments([]);
+      setDrafts([]);
+      return;
+    }
+    const [ints, comms, drs] = await Promise.all([
+      listClientInteractions(clientId, 50).catch(() => []),
+      listClientCommitments(clientId).catch(() => []),
+      listDraftMessages(clientId).catch(() => []),
+    ]);
+    setInteractions(ints);
+    setCommitments(comms);
+    setDrafts(drs);
   };
 
   useEffect(() => {
@@ -107,12 +209,16 @@ export default function Clients() {
   const selectRecord = (record: ClientMemoryRecord) => {
     setSelectedId(record.id);
     const { id: _id, updatedAt: _u, ...rest } = record;
-    setForm(rest);
+    setForm({ ...EMPTY_CLIENT, ...rest });
+    loadClientScopedData(record.id);
   };
 
   const handleNewClient = () => {
     setSelectedId("");
     setForm({ ...EMPTY_CLIENT });
+    setInteractions([]);
+    setCommitments([]);
+    setDrafts([]);
   };
 
   const handleSave = async () => {
@@ -126,6 +232,7 @@ export default function Clients() {
       });
       await loadClients();
       setSelectedId(saved.id);
+      await loadClientScopedData(saved.id);
     } finally {
       setSaving(false);
     }
@@ -163,6 +270,89 @@ export default function Clients() {
     setActiveOverlayClientId(client.id);
   };
 
+  const handleFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!selectedId || !e.target.files?.length) return;
+    const files = Array.from(e.target.files);
+    for (const file of files) {
+      const parsedItems = await parseImportedFile(file);
+      for (const item of parsedItems) {
+        await addClientInteraction({
+          id: `int_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          clientId: selectedId,
+          sourceType: item.sourceType,
+          sender: item.sender,
+          title: item.title,
+          content: item.content,
+          confidence: "high",
+          verificationStatus: "client_statement",
+          sourceRef: item.sourceRef,
+          occurredAt: item.occurredAt,
+        });
+      }
+    }
+    e.target.value = "";
+    await loadClientScopedData(selectedId);
+  };
+
+  const handleAddManualInteraction = async () => {
+    if (!selectedId || !noteContent.trim()) return;
+    await addClientInteraction({
+      id: `int_${Date.now()}`,
+      clientId: selectedId,
+      sourceType: noteSourceType,
+      sender: noteSender.trim() || "Manual Entry",
+      title: noteTitle.trim() || `${noteSourceType} note`,
+      content: noteContent.trim(),
+      confidence: "high",
+      verificationStatus: "client_statement",
+      sourceRef: "manual",
+      occurredAt: Date.now(),
+    });
+    setNoteSender("");
+    setNoteTitle("");
+    setNoteContent("");
+    await loadClientScopedData(selectedId);
+  };
+
+  const handleAddCommitment = async () => {
+    if (!selectedId || !newCommitmentDesc.trim()) return;
+    await upsertClientCommitment({
+      id: `comm_${Date.now()}`,
+      clientId: selectedId,
+      conversationId: "",
+      owner: newCommitmentOwner,
+      description: newCommitmentDesc.trim(),
+      status: "pending",
+      dueDate: "",
+    });
+    setNewCommitmentDesc("");
+    await loadClientScopedData(selectedId);
+  };
+
+  const handleSaveDraft = async () => {
+    if (!selectedId || !draftBody.trim()) return;
+    await saveDraftMessage({
+      id: `draft_${Date.now()}`,
+      clientId: selectedId,
+      channel: draftChannel,
+      subject: draftSubject.trim(),
+      body: draftBody.trim(),
+      status: "draft",
+    });
+    setDraftSubject("");
+    setDraftBody("");
+    await loadClientScopedData(selectedId);
+  };
+
+  const preCallBrief = useMemo(() => {
+    if (!selectedId) return null;
+    return generatePreCallBrief({
+      client: { ...form, id: selectedId, updatedAt: Date.now() },
+      interactions,
+      commitments,
+    });
+  }, [selectedId, form, interactions, commitments]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return clients;
@@ -176,8 +366,8 @@ export default function Clients() {
 
   return (
     <PageLayout
-      title="Clients"
-      description="Persistent client execution memory across calls. Select a client to load their full context into your live overlay."
+      title="Clients — Living Memory"
+      description="3-layer per-client memory: profile, pre-call brief, omnichannel imports (TXT/WhatsApp/Email/PDF/DOCX), and draft approval."
       rightSlot={
         <Button size="sm" onClick={handleNewClient} className="gap-1.5">
           <PlusIcon className="w-3.5 h-3.5" />
@@ -228,7 +418,9 @@ export default function Clients() {
                         {c.clientCompany && (
                           <p className="text-[11px] text-muted-foreground truncate">
                             {c.clientCompany}
-                            {c.clientRole ? ` · ${c.clientRole}` : ""}
+                            {c.designation || c.clientRole
+                              ? ` · ${c.designation || c.clientRole}`
+                              : ""}
                           </p>
                         )}
                       </div>
@@ -245,7 +437,7 @@ export default function Clients() {
           </div>
         </div>
 
-        {/* Right Editor */}
+        {/* Right Living Workspace */}
         <div className="lg:col-span-8 space-y-4">
           <Card className="p-4 space-y-4 shadow-none">
             <div className="flex items-center justify-between gap-2 flex-wrap border-b border-border/50 pb-3">
@@ -256,7 +448,7 @@ export default function Clients() {
                     : "New Client Profile"}
                 </h3>
                 <p className="text-[11px] text-muted-foreground">
-                  Stored locally in SQLite and injected into live call prompts.
+                  Strict per-client SQLite isolation across calls, imports, and drafts.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -307,41 +499,443 @@ export default function Clients() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {CLIENT_FIELDS.map((field) => (
-                <div
-                  key={field.key}
-                  className={field.multiline ? "md:col-span-2 space-y-1" : "space-y-1"}
+            <Tabs defaultValue="profile" className="w-full">
+              <TabsList className="grid grid-cols-4 w-full">
+                <TabsTrigger value="profile" className="text-xs">
+                  Living Profile
+                </TabsTrigger>
+                <TabsTrigger
+                  value="brief"
+                  className="text-xs"
+                  disabled={!selectedId}
                 >
-                  <Label className="text-xs font-medium">{field.label}</Label>
-                  {field.multiline ? (
-                    <Textarea
-                      value={form[field.key]}
-                      onChange={(e) =>
-                        setForm((prev) => ({
-                          ...prev,
-                          [field.key]: e.target.value,
-                        }))
+                  Pre-Call Brief
+                </TabsTrigger>
+                <TabsTrigger
+                  value="omnichannel"
+                  className="text-xs"
+                  disabled={!selectedId}
+                >
+                  Omnichannel ({interactions.length})
+                </TabsTrigger>
+                <TabsTrigger
+                  value="drafts"
+                  className="text-xs"
+                  disabled={!selectedId}
+                >
+                  Drafts & Commitments
+                </TabsTrigger>
+              </TabsList>
+
+              {/* Tab 1: Living Profile */}
+              <TabsContent value="profile" className="pt-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {CLIENT_FIELDS.map((field) => (
+                    <div
+                      key={field.key}
+                      className={
+                        field.multiline ? "md:col-span-2 space-y-1" : "space-y-1"
                       }
-                      placeholder={field.placeholder}
-                      className="min-h-[70px] text-xs"
-                    />
-                  ) : (
-                    <Input
-                      value={form[field.key]}
-                      onChange={(e) =>
-                        setForm((prev) => ({
-                          ...prev,
-                          [field.key]: e.target.value,
-                        }))
-                      }
-                      placeholder={field.placeholder}
-                      className="text-xs"
-                    />
-                  )}
+                    >
+                      <Label className="text-xs font-medium">{field.label}</Label>
+                      {field.multiline ? (
+                        <Textarea
+                          value={(form[field.key] as string) ?? ""}
+                          onChange={(e) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              [field.key]: e.target.value,
+                            }))
+                          }
+                          placeholder={field.placeholder}
+                          className="min-h-[68px] text-xs"
+                        />
+                      ) : (
+                        <Input
+                          value={(form[field.key] as string) ?? ""}
+                          onChange={(e) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              [field.key]: e.target.value,
+                            }))
+                          }
+                          placeholder={field.placeholder}
+                          className="text-xs"
+                        />
+                      )}
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              </TabsContent>
+
+              {/* Tab 2: Pre-Call Brief */}
+              <TabsContent value="brief" className="pt-3 space-y-3 text-xs">
+                {preCallBrief && (
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-2">
+                      <Badge variant="outline">
+                        {preCallBrief.isReturningClient
+                          ? "Returning Client"
+                          : "First-Time Contact"}
+                      </Badge>
+                      <span className="text-muted-foreground">
+                        {preCallBrief.clientBackground}
+                      </span>
+                    </div>
+                    <div className="rounded border p-3 space-y-1">
+                      <p className="font-semibold">Meeting Objective</p>
+                      <p className="text-muted-foreground">
+                        {preCallBrief.meetingObjective}
+                      </p>
+                    </div>
+                    <div className="rounded border p-3 space-y-1">
+                      <p className="font-semibold">Previous Summary</p>
+                      <p className="text-muted-foreground">
+                        {preCallBrief.previousSummary}
+                      </p>
+                    </div>
+                    <div className="rounded border p-3 space-y-1">
+                      <p className="font-semibold">Rapport Strategy</p>
+                      <p className="text-muted-foreground">
+                        {preCallBrief.rapportStrategy}
+                      </p>
+                    </div>
+                    {preCallBrief.discoveryQuestions.length > 0 && (
+                      <div className="rounded border p-3 space-y-1">
+                        <p className="font-semibold">Recommended Discovery Questions</p>
+                        <ul className="list-disc pl-4 text-muted-foreground space-y-0.5">
+                          {preCallBrief.discoveryQuestions.map((q, i) => (
+                            <li key={i}>{q}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {preCallBrief.potentialRisks.length > 0 && (
+                      <div className="rounded border p-3 space-y-1">
+                        <p className="font-semibold">Potential Risks & Prior Objections</p>
+                        <ul className="list-disc pl-4 text-muted-foreground space-y-0.5">
+                          {preCallBrief.potentialRisks.map((r, i) => (
+                            <li key={i}>{r}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </TabsContent>
+
+              {/* Tab 3: Omnichannel Memory Import */}
+              <TabsContent value="omnichannel" className="pt-3 space-y-4">
+                <div className="rounded border border-dashed p-3 flex items-center justify-between gap-3 flex-wrap">
+                  <div className="text-xs">
+                    <p className="font-semibold">Import Client Files & Chats</p>
+                    <p className="text-muted-foreground text-[11px]">
+                      Supports WhatsApp .txt, Email .eml/.txt, LinkedIn notes, .md, .pdf, and .docx
+                    </p>
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-primary text-primary-foreground text-xs font-medium cursor-pointer">
+                    <FileUpIcon className="w-3.5 h-3.5" />
+                    Import Files
+                    <input
+                      type="file"
+                      multiple
+                      accept=".txt,.md,.eml,.pdf,.docx"
+                      className="hidden"
+                      onChange={handleFileImport}
+                    />
+                  </label>
+                </div>
+
+                {/* Manual Note / Channel Entry */}
+                <div className="rounded border p-3 space-y-2">
+                  <p className="text-xs font-semibold">Add Interaction Note</p>
+                  <div className="grid grid-cols-3 gap-2">
+                    <Select
+                      value={noteSourceType}
+                      onValueChange={(v) =>
+                        setNoteSourceType(v as InteractionSourceType)
+                      }
+                    >
+                      <SelectTrigger className="h-8 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="manual_note">Manual Note</SelectItem>
+                        <SelectItem value="email">Email</SelectItem>
+                        <SelectItem value="whatsapp">WhatsApp</SelectItem>
+                        <SelectItem value="linkedin">LinkedIn</SelectItem>
+                        <SelectItem value="meeting_note">Meeting Note</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Input
+                      value={noteSender}
+                      onChange={(e) => setNoteSender(e.target.value)}
+                      placeholder="Sender..."
+                      className="h-8 text-xs"
+                    />
+                    <Input
+                      value={noteTitle}
+                      onChange={(e) => setNoteTitle(e.target.value)}
+                      placeholder="Subject / Title..."
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                  <Textarea
+                    value={noteContent}
+                    onChange={(e) => setNoteContent(e.target.value)}
+                    placeholder="Paste email, WhatsApp snippet, LinkedIn DM, or meeting note..."
+                    className="min-h-[68px] text-xs"
+                  />
+                  <Button
+                    size="sm"
+                    onClick={handleAddManualInteraction}
+                    disabled={!noteContent.trim()}
+                  >
+                    Save to Client Memory
+                  </Button>
+                </div>
+
+                {/* Stored Interactions */}
+                <div className="space-y-2">
+                  {interactions.map((item) => (
+                    <div
+                      key={item.id}
+                      className="rounded border p-2.5 text-xs space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <Badge variant="outline" className="text-[10px]">
+                            {item.sourceType}
+                          </Badge>
+                          <span className="font-semibold">
+                            {item.title || item.sender}
+                          </span>
+                          <span className="text-[10px] text-muted-foreground">
+                            · {moment(item.occurredAt).format("MMM D, YYYY")}
+                          </span>
+                        </div>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-6 w-6 text-destructive"
+                          onClick={async () => {
+                            await deleteClientInteraction(item.id);
+                            await loadClientScopedData(selectedId);
+                          }}
+                        >
+                          <Trash2Icon className="w-3 h-3" />
+                        </Button>
+                      </div>
+                      <p className="text-muted-foreground whitespace-pre-wrap line-clamp-4">
+                        {item.content}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </TabsContent>
+
+              {/* Tab 4: Draft Approval & Commitments */}
+              <TabsContent value="drafts" className="pt-3 space-y-4">
+                {/* Commitments */}
+                <div className="rounded border p-3 space-y-2">
+                  <p className="text-xs font-semibold">Pending Commitments</p>
+                  <div className="flex items-center gap-2">
+                    <Select
+                      value={newCommitmentOwner}
+                      onValueChange={(v) =>
+                        setNewCommitmentOwner(v as "me" | "client")
+                      }
+                    >
+                      <SelectTrigger className="h-8 w-28 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="me">By Me</SelectItem>
+                        <SelectItem value="client">By Client</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Input
+                      value={newCommitmentDesc}
+                      onChange={(e) => setNewCommitmentDesc(e.target.value)}
+                      placeholder="Add commitment..."
+                      className="h-8 text-xs flex-1"
+                    />
+                    <Button
+                      size="sm"
+                      onClick={handleAddCommitment}
+                      disabled={!newCommitmentDesc.trim()}
+                    >
+                      Add
+                    </Button>
+                  </div>
+                  <div className="space-y-1.5 pt-1">
+                    {commitments.map((cm) => (
+                      <div
+                        key={cm.id}
+                        className="flex items-center justify-between text-xs p-2 rounded bg-muted/30"
+                      >
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await upsertClientCommitment({
+                                ...cm,
+                                status:
+                                  cm.status === "completed"
+                                    ? "pending"
+                                    : "completed",
+                              });
+                              await loadClientScopedData(selectedId);
+                            }}
+                          >
+                            <CheckCircle2Icon
+                              className={`w-4 h-4 ${
+                                cm.status === "completed"
+                                  ? "text-emerald-500"
+                                  : "text-muted-foreground"
+                              }`}
+                            />
+                          </button>
+                          <Badge variant="outline" className="text-[9px]">
+                            {cm.owner === "me" ? "Me" : "Client"}
+                          </Badge>
+                          <span
+                            className={
+                              cm.status === "completed"
+                                ? "line-through text-muted-foreground"
+                                : ""
+                            }
+                          >
+                            {cm.description}
+                          </span>
+                        </div>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-6 w-6 text-destructive"
+                          onClick={async () => {
+                            await deleteClientCommitment(cm.id);
+                            await loadClientScopedData(selectedId);
+                          }}
+                        >
+                          <Trash2Icon className="w-3 h-3" />
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Draft Approval Workflow (Never auto-sends) */}
+                <div className="rounded border p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold">
+                      Outbound Drafts (Read → Analyze → Draft → User Approval)
+                    </p>
+                    <Badge variant="outline" className="text-[9px]">
+                      Never Auto-Sends
+                    </Badge>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <Select
+                      value={draftChannel}
+                      onValueChange={(v) =>
+                        setDraftChannel(v as DraftMessage["channel"])
+                      }
+                    >
+                      <SelectTrigger className="h-8 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="email">Email</SelectItem>
+                        <SelectItem value="whatsapp">WhatsApp</SelectItem>
+                        <SelectItem value="linkedin">LinkedIn</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Input
+                      value={draftSubject}
+                      onChange={(e) => setDraftSubject(e.target.value)}
+                      placeholder="Subject..."
+                      className="h-8 text-xs col-span-2"
+                    />
+                  </div>
+                  <Textarea
+                    value={draftBody}
+                    onChange={(e) => setDraftBody(e.target.value)}
+                    placeholder="Draft message for review..."
+                    className="min-h-[72px] text-xs"
+                  />
+                  <Button
+                    size="sm"
+                    onClick={handleSaveDraft}
+                    disabled={!draftBody.trim()}
+                  >
+                    Save Draft for Approval
+                  </Button>
+
+                  <div className="space-y-2 pt-2">
+                    {drafts.map((d) => (
+                      <div
+                        key={d.id}
+                        className="rounded border p-2.5 text-xs space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <Badge variant="outline" className="text-[9px]">
+                              {d.channel}
+                            </Badge>
+                            <Badge
+                              className={
+                                d.status === "approved"
+                                  ? "bg-emerald-500/15 text-emerald-500"
+                                  : "bg-amber-500/15 text-amber-500"
+                              }
+                            >
+                              {d.status}
+                            </Badge>
+                            {d.subject && (
+                              <span className="font-semibold">{d.subject}</span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <CopyButton content={d.body} />
+                            {d.status === "draft" && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-6 text-[10px]"
+                                onClick={async () => {
+                                  await saveDraftMessage({
+                                    ...d,
+                                    status: "approved",
+                                  });
+                                  await loadClientScopedData(selectedId);
+                                }}
+                              >
+                                Approve
+                              </Button>
+                            )}
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-6 w-6 text-destructive"
+                              onClick={async () => {
+                                await deleteDraftMessage(d.id);
+                                await loadClientScopedData(selectedId);
+                              }}
+                            >
+                              <Trash2Icon className="w-3 h-3" />
+                            </Button>
+                          </div>
+                        </div>
+                        <p className="text-muted-foreground whitespace-pre-wrap">
+                          {d.body}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </TabsContent>
+            </Tabs>
           </Card>
         </div>
       </div>

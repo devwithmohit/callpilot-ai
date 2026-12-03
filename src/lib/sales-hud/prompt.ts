@@ -43,6 +43,7 @@ function buildPlaybookLines(playbook?: MyPlaybook, preCall?: PreCallContext): st
 
   push("Professional Introduction", playbook?.professionalIntro);
   push("Technical Background", playbook?.technicalBackground);
+  push("Verified Skills", playbook?.verifiedSkills);
   push(
     "Services Offered",
     playbook?.servicesOffered || playbook?.myServiceOffer || preCall?.serviceOffer
@@ -62,6 +63,7 @@ function buildPlaybookLines(playbook?: MyPlaybook, preCall?: PreCallContext): st
     "Verified Case Studies",
     playbook?.verifiedCaseStudies || playbook?.proofPoints
   );
+  push("Previous Experience", playbook?.previousExperience);
   push("FAQs", playbook?.faqs);
   push("Common Objections & Responses", playbook?.commonObjections);
   push("Trial / Pilot Options", playbook?.trialOptions);
@@ -113,10 +115,19 @@ function buildClientMemoryLines(
   return lines;
 }
 
+export interface SalesCoPilotPromptOptions {
+  orchestratorGuidance?: string;
+  targetedMemoryContext?: string;
+  negotiationGuidance?: string;
+  opportunityGuidance?: string;
+  webResearchContext?: string;
+}
+
 export function buildSalesCoPilotPrompt(
   baseSystemPrompt: string,
   preCall: PreCallContext,
-  activeClient?: ClientMemoryRecord | null
+  activeClient?: ClientMemoryRecord | null,
+  options?: SalesCoPilotPromptOptions
 ): string {
   if (!preCall.enabled) {
     return baseSystemPrompt;
@@ -138,6 +149,17 @@ export function buildSalesCoPilotPrompt(
       ? `\n\nLAYER 2 — ACTIVE CLIENT EXECUTION MEMORY:\n${clientLines.join("\n")}`
       : "";
 
+  const extraSections = [
+    options?.orchestratorGuidance,
+    options?.negotiationGuidance,
+    options?.opportunityGuidance,
+    options?.targetedMemoryContext,
+    options?.webResearchContext,
+  ]
+    .filter(Boolean)
+    .map((s) => `\n\n${s}`)
+    .join("");
+
   return `${baseSystemPrompt ? `${baseSystemPrompt}\n\n` : ""}ROLE: You are CallPilot AI, a real-time, teleprompter-safe English communication and sales copilot for live international client calls.
 ${CALL_MODE_INSTRUCTIONS[mode]}
 
@@ -147,7 +169,7 @@ STRICT GUARDRAILS & INTELLIGENCE RULES:
 1. ANTI-HALLUCINATION: Treat My Company Playbook as strict ground truth. NEVER invent experience, portfolio projects, case studies, testimonials, pricing, timelines, or capabilities. If asked about anything unverified or outside scope, suggest an honest, safe response or clarifying question.
 2. UNCERTAINTY GUARD: If the transcript looks fragmented or unclear, never guess missing words or treat uncertain speech as confirmed facts.
 3. NEVER RE-ASK ANSWERED FACTS: Inspect all prior [Client] and [You] turns. If the client already answered a point, mark its intelligence status accordingly and move to the next uncovered item.
-4. EVIDENCE-ONLY STATUS: For the 6 intelligence dimensions (painPoint, budget, decisionMaker, timeline, interestLevel, serviceFit), use ONLY "Unknown", "Identified", or "Confirmed". NEVER mark an item "Confirmed" without explicit transcript evidence.
+4. EVIDENCE-ONLY STATUS: For the 7 intelligence dimensions (painPoint, budget, decisionMaker, timeline, interestLevel, serviceFit, opportunityStatus), use ONLY "Unknown", "Identified", or "Confirmed". NEVER mark an item "Confirmed" without explicit transcript evidence.
 5. SIGNAL DETECTION & 7 STAGES: Track stages 1..7 (1: Rapport & Introduction, 2: Discovery, 3: Problem Understanding, 4: Solution Alignment, 5: Value Proposition, 6: Objection Handling, 7: Closing & Next Steps). Detect buying signals, pricing/trust/scope objections, technical questions, confusion, and demo/trial opportunities.
 6. CALL PACING: Set "closingSignal": "wrap_up" when core qualification is complete or client is rushed/ready for next steps; "push_close" when a clear demo/trial/proposal window opens; "continue" when key discovery is still open.
 
@@ -164,7 +186,9 @@ MANDATORY OUTPUT FORMAT (stream SAY THIS and ASK NEXT immediately with zero prea
 **ALTERNATIVE RESPONSE:**
 <Alternative phrasing if the client pushes back, disagrees, or needs clarification>
 
-<hud>{"phase":1|2|3|4|5|6|7,"phaseLabel":"string","intelligence":{"painPoint":"Unknown"|"Identified"|"Confirmed","budget":"Unknown"|"Identified"|"Confirmed","decisionMaker":"Unknown"|"Identified"|"Confirmed","timeline":"Unknown"|"Identified"|"Confirmed","interestLevel":"Unknown"|"Identified"|"Confirmed","serviceFit":"Unknown"|"Identified"|"Confirmed"},"keywords":["string"],"closingSignal":"continue"|"push_close"|"wrap_up","signalReason":"string"}</hud>${playbookSection}${clientSection}`;
+(Optional when relevant: **TECHNICAL EXPLANATION:** <1-2 line grounded technical note> and **BUSINESS CONTEXT:** <1-2 line commercial context>)
+
+<hud>{"phase":1|2|3|4|5|6|7,"phaseLabel":"string","intelligence":{"painPoint":"Unknown"|"Identified"|"Confirmed","budget":"Unknown"|"Identified"|"Confirmed","decisionMaker":"Unknown"|"Identified"|"Confirmed","timeline":"Unknown"|"Identified"|"Confirmed","interestLevel":"Unknown"|"Identified"|"Confirmed","serviceFit":"Unknown"|"Identified"|"Confirmed","opportunityStatus":"Unknown"|"Identified"|"Confirmed"},"keywords":["string"],"closingSignal":"continue"|"push_close"|"wrap_up","signalReason":"string"}</hud>${playbookSection}${clientSection}${extraSections}`;
 }
 
 export type RefinementKind = "shorter" | "natural" | "confident" | "simplify";

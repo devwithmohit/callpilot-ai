@@ -38,5 +38,12 @@ pub fn migrations() -> Vec<Migration> {
             sql: include_str!("migrations/add-callpilot-workspace.sql"),
             kind: MigrationKind::Up,
         },
+        // Migration 6: Level 3 Intelligent Deal Partner tables and expanded Living Client Profile
+        Migration {
+            version: 6,
+            description: "add_level3_deal_partner_tables",
+            sql: include_str!("migrations/add-level3-deal-partner.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }

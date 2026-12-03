@@ -40,6 +40,12 @@ const PLAYBOOK_FIELDS: Array<{
     multiline: true,
   },
   {
+    key: "verifiedSkills",
+    label: "Verified Skills",
+    placeholder: "TypeScript, React, Rust, Tauri, Python, SQLite, LLM orchestration...",
+    multiline: true,
+  },
+  {
     key: "servicesOffered",
     label: "Services Offered",
     placeholder: "Exact services you deliver (e.g., Full-stack AI apps, Tauri/React/Node systems)...",
@@ -95,6 +101,12 @@ const PLAYBOOK_FIELDS: Array<{
     key: "verifiedCaseStudies",
     label: "Verified Case Studies & Metrics",
     placeholder: "Only real, verifiable client outcomes and numbers...",
+    multiline: true,
+  },
+  {
+    key: "previousExperience",
+    label: "Previous Experience",
+    placeholder: "Verified past roles, engagements, and domains...",
     multiline: true,
   },
   {

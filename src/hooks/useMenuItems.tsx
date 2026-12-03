@@ -3,6 +3,7 @@ import {
   UsersIcon,
   BookOpenIcon,
   HistoryIcon,
+  LightbulbIcon,
   SparklesIcon,
   MessageSquareCodeIcon,
   AudioLinesIcon,
@@ -36,6 +37,11 @@ export const useMenuItems = () => {
       icon: HistoryIcon,
       label: "Call History",
       href: "/chats",
+    },
+    {
+      icon: LightbulbIcon,
+      label: "Opportunities",
+      href: "/opportunities",
     },
     {
       icon: SparklesIcon,

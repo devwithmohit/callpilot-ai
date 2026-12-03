@@ -56,6 +56,9 @@ export const SystemAudio = (props: useSystemAudioType) => {
     clientMemories,
     selectClientMemory,
     salesHudState,
+    activePreCallBrief,
+    liveSignals,
+    liveResearchRecords,
     refineActiveResponse,
     generatePostCallSummary,
     startNewConversation,
@@ -83,6 +86,7 @@ export const SystemAudio = (props: useSystemAudioType) => {
 
   // View mode toggle
   const [conversationMode, setConversationMode] = useState(false);
+  const [showBrief, setShowBrief] = useState(false);
 
   // Screenshot state
   const [screenshotImage, setScreenshotImage] = useState<string | null>(null);
@@ -406,6 +410,53 @@ export const SystemAudio = (props: useSystemAudioType) => {
                       onIgnore={ignoreContinuousRecording}
                     />
 
+                    {/* Compact Pre-Call Brief for Active Client */}
+                    {activePreCallBrief && (
+                      <div className="rounded-lg border border-border/50 bg-background/70 px-2.5 py-1.5 text-[10px]">
+                        <button
+                          type="button"
+                          onClick={() => setShowBrief((prev) => !prev)}
+                          className="w-full flex items-center justify-between font-medium text-foreground/90"
+                        >
+                          <span>
+                            Pre-Call Brief · {activePreCallBrief.clientLabel}
+                            {activePreCallBrief.isReturningClient
+                              ? " (Returning)"
+                              : " (New)"}
+                          </span>
+                          <span className="text-muted-foreground">
+                            {showBrief ? "Hide" : "Show"}
+                          </span>
+                        </button>
+                        {showBrief && (
+                          <div className="mt-1.5 pt-1.5 border-t border-border/40 space-y-1 text-muted-foreground">
+                            <p>
+                              <strong className="text-foreground">Goal:</strong>{" "}
+                              {activePreCallBrief.meetingObjective}
+                            </p>
+                            {activePreCallBrief.knownPainPoints.length > 0 && (
+                              <p>
+                                <strong className="text-foreground">Pain:</strong>{" "}
+                                {activePreCallBrief.knownPainPoints.join("; ")}
+                              </p>
+                            )}
+                            {activePreCallBrief.pendingCommitments.length > 0 && (
+                              <p>
+                                <strong className="text-foreground">
+                                  Commitments:
+                                </strong>{" "}
+                                {activePreCallBrief.pendingCommitments.join("; ")}
+                              </p>
+                            )}
+                            <p>
+                              <strong className="text-foreground">Rapport:</strong>{" "}
+                              {activePreCallBrief.rapportStrategy}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {/* Live Sales Co-Pilot HUD */}
                     {(preCallContext.enabled ||
                       salesHudState.phase > 1 ||
@@ -414,7 +465,29 @@ export const SystemAudio = (props: useSystemAudioType) => {
                       salesHudState.intelligence.budget !== "Unknown" ||
                       salesHudState.intelligence.decisionMaker !== "Unknown" ||
                       salesHudState.intelligence.timeline !== "Unknown") && (
-                      <SalesHud state={salesHudState} />
+                      <SalesHud state={salesHudState} signals={liveSignals} />
+                    )}
+
+                    {/* Selective Anonymized Web Research Evidence */}
+                    {liveResearchRecords.length > 0 && (
+                      <div className="rounded-lg border border-sky-500/30 bg-sky-500/5 px-2.5 py-1.5 text-[10px] space-y-1">
+                        <span className="font-semibold text-sky-400 uppercase tracking-wider text-[9px]">
+                          Verified Web Reference (Anonymized Query)
+                        </span>
+                        {liveResearchRecords.slice(0, 2).map((rec) => (
+                          <div key={rec.id} className="space-y-0.5">
+                            <p className="font-medium text-foreground">
+                              {rec.sourceTitle}{" "}
+                              <span className="text-[9px] text-muted-foreground">
+                                ({rec.sourceUrl})
+                              </span>
+                            </p>
+                            <p className="text-muted-foreground line-clamp-2">
+                              {rec.supportingEvidence}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
                     )}
 
                     {/* AI Response */}

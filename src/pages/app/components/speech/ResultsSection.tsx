@@ -35,6 +35,8 @@ export const ResultsSection = ({
 }: Props) => {
   const [showWhy, setShowWhy] = useState(false);
   const [showAlternative, setShowAlternative] = useState(false);
+  const [showTechnical, setShowTechnical] = useState(false);
+  const [showBusiness, setShowBusiness] = useState(false);
   const [showTranscript, setShowTranscript] = useState(false);
   const [transcriptQuery, setTranscriptQuery] = useState("");
 
@@ -140,7 +142,7 @@ export const ResultsSection = ({
                     onClick={() => setShowWhy((prev) => !prev)}
                     className="w-full flex items-center justify-between px-2 py-1 text-[10px] font-medium text-muted-foreground hover:text-foreground"
                   >
-                    <span>Why This Response?</span>
+                    <span>WHY THIS WORKS</span>
                     {showWhy ? (
                       <ChevronUpIcon className="w-3 h-3" />
                     ) : (
@@ -163,7 +165,7 @@ export const ResultsSection = ({
                     onClick={() => setShowAlternative((prev) => !prev)}
                     className="w-full flex items-center justify-between px-2 py-1 text-[10px] font-medium text-muted-foreground hover:text-foreground"
                   >
-                    <span>Alternative Response</span>
+                    <span>ALTERNATIVE RESPONSE</span>
                     {showAlternative ? (
                       <ChevronUpIcon className="w-3 h-3" />
                     ) : (
@@ -174,6 +176,52 @@ export const ResultsSection = ({
                     <div className="px-2 pb-2 text-[11px] text-muted-foreground flex items-start justify-between gap-2">
                       <span>{structured.alternativeResponse}</span>
                       <CopyButton content={structured.alternativeResponse} />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Collapsible Technical Explanation */}
+              {structured.technicalExplanation && (
+                <div className="rounded border border-border/40 bg-background/40">
+                  <button
+                    type="button"
+                    onClick={() => setShowTechnical((prev) => !prev)}
+                    className="w-full flex items-center justify-between px-2 py-1 text-[10px] font-medium text-muted-foreground hover:text-foreground"
+                  >
+                    <span>TECHNICAL EXPLANATION</span>
+                    {showTechnical ? (
+                      <ChevronUpIcon className="w-3 h-3" />
+                    ) : (
+                      <ChevronDownIcon className="w-3 h-3" />
+                    )}
+                  </button>
+                  {showTechnical && (
+                    <div className="px-2 pb-2 text-[11px] text-muted-foreground">
+                      {structured.technicalExplanation}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Collapsible Business Context */}
+              {structured.businessContext && (
+                <div className="rounded border border-border/40 bg-background/40">
+                  <button
+                    type="button"
+                    onClick={() => setShowBusiness((prev) => !prev)}
+                    className="w-full flex items-center justify-between px-2 py-1 text-[10px] font-medium text-muted-foreground hover:text-foreground"
+                  >
+                    <span>BUSINESS CONTEXT</span>
+                    {showBusiness ? (
+                      <ChevronUpIcon className="w-3 h-3" />
+                    ) : (
+                      <ChevronDownIcon className="w-3 h-3" />
+                    )}
+                  </button>
+                  {showBusiness && (
+                    <div className="px-2 pb-2 text-[11px] text-muted-foreground">
+                      {structured.businessContext}
                     </div>
                   )}
                 </div>

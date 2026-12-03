@@ -83,6 +83,7 @@ function sanitizeHud(raw: unknown): Partial<SalesHudState> | null {
       timeline: normalizeStatus(intel.timeline) ?? "Unknown",
       interestLevel: normalizeStatus(intel.interestLevel) ?? "Unknown",
       serviceFit: normalizeStatus(intel.serviceFit) ?? "Unknown",
+      opportunityStatus: normalizeStatus(intel.opportunityStatus) ?? "Unknown",
     };
     result.intelligence = parsedIntel;
     result.checklist = {
@@ -229,6 +230,10 @@ export function mergeHudState(
           prev.intelligence.serviceFit,
           incoming.intelligence.serviceFit
         ),
+        opportunityStatus: maxStatus(
+          prev.intelligence.opportunityStatus ?? "Unknown",
+          incoming.intelligence.opportunityStatus
+        ),
       }
     : prev.intelligence;
 
@@ -310,16 +315,24 @@ export function parseStructuredLiveResponse(
   };
 
   const nextHeading =
-    /\n\s*\*{0,2}(?:SAY THIS|ASK NEXT|WHY THIS RESPONSE\??|ALTERNATIVE RESPONSE)\*{0,2}:?/i;
+    /\n\s*\*{0,2}(?:SAY THIS|ASK NEXT|WHY THIS RESPONSE\??|WHY THIS WORKS\??|ALTERNATIVE RESPONSE|TECHNICAL EXPLANATION|BUSINESS CONTEXT)\*{0,2}:?/i;
 
   const sayThis = extractBlock(/\*{0,2}SAY THIS:?\*{0,2}\s*/i, nextHeading);
   const askNext = extractBlock(/\*{0,2}ASK NEXT:?\*{0,2}\s*/i, nextHeading);
   const whyThisResponse = extractBlock(
-    /\*{0,2}WHY THIS RESPONSE\??:?\*{0,2}\s*/i,
+    /\*{0,2}(?:WHY THIS RESPONSE\??|WHY THIS WORKS\??):?\*{0,2}\s*/i,
     nextHeading
   );
   const alternativeResponse = extractBlock(
     /\*{0,2}ALTERNATIVE RESPONSE:?\*{0,2}\s*/i,
+    nextHeading
+  );
+  const technicalExplanation = extractBlock(
+    /\*{0,2}TECHNICAL EXPLANATION:?\*{0,2}\s*/i,
+    nextHeading
+  );
+  const businessContext = extractBlock(
+    /\*{0,2}BUSINESS CONTEXT:?\*{0,2}\s*/i,
     nextHeading
   );
 
@@ -329,6 +342,8 @@ export function parseStructuredLiveResponse(
       askNext: "",
       whyThisResponse: "",
       alternativeResponse: "",
+      technicalExplanation: "",
+      businessContext: "",
       rawFallback: text,
     };
   }
@@ -338,6 +353,8 @@ export function parseStructuredLiveResponse(
     askNext,
     whyThisResponse,
     alternativeResponse,
+    technicalExplanation,
+    businessContext,
     rawFallback: text,
   };
 }

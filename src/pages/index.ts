@@ -1,6 +1,7 @@
 export { default as Dashboard } from "./dashboard";
 export { default as Clients } from "./clients";
 export { default as Playbook } from "./playbook";
+export { default as Opportunities } from "./opportunities";
 export { default as Insights } from "./insights";
 export { default as Chats } from "./chats";
 export { default as ViewChat } from "./chats/components/View";

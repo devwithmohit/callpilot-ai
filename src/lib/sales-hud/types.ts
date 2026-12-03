@@ -27,12 +27,43 @@ export interface ClientIntelligence {
   timeline: IntelligenceStatus;
   interestLevel: IntelligenceStatus;
   serviceFit: IntelligenceStatus;
+  opportunityStatus?: IntelligenceStatus;
 }
+
+export type RelationshipStage =
+  | 1
+  | 2
+  | 3
+  | 4
+  | 5
+  | 6
+  | 7
+  | 8
+  | 9
+  | 10
+  | 11
+  | 12;
+
+export const RELATIONSHIP_STAGE_LABELS: Record<RelationshipStage, string> = {
+  1: "Greeting",
+  2: "Light Rapport",
+  3: "Understand Business",
+  4: "Active Listening",
+  5: "Acknowledge Concerns",
+  6: "Discover Problems",
+  7: "Follow-Up Questions",
+  8: "Understand Requirements",
+  9: "Explore Solutions",
+  10: "Explain Value",
+  11: "Handle Objections",
+  12: "Agree Next Steps",
+};
 
 export interface MyPlaybook {
   id: string;
   professionalIntro: string;
   technicalBackground: string;
+  verifiedSkills: string;
   servicesOffered: string;
   targetIndustries: string;
   idealClientProfile: string;
@@ -43,6 +74,7 @@ export interface MyPlaybook {
   deliveryTimelines: string;
   portfolioProjects: string;
   verifiedCaseStudies: string;
+  previousExperience: string;
   faqs: string;
   commonObjections: string;
   trialOptions: string;
@@ -58,9 +90,35 @@ export interface ClientMemoryRecord {
   id: string;
   clientName: string;
   clientCompany: string;
+  designation?: string;
+  country?: string;
+  timezone?: string;
+  businessModel?: string;
   website: string;
+  linkedinUrl?: string;
   industry: string;
   clientRole: string;
+  companyServices?: string;
+  businessObjectives?: string;
+  currentWorkflows?: string;
+  existingTechStack?: string;
+  operationalChallenges?: string;
+  constraints?: string;
+  automationOpportunities?: string;
+  competitors?: string;
+  businessPriorities?: string;
+  communicationPreferences?: string;
+  discussedTopics?: string;
+  relationshipContext?: string;
+  questionsConcerns?: string;
+  dealStage?: string;
+  previousMeetingOutcomes?: string;
+  opportunityStatus?: string;
+  proposedSolutions?: string;
+  technicalFeasibility?: string;
+  commercialValue?: string;
+  unknownRequirements?: string;
+  followUpActions?: string;
   whyWeReachedOut: string;
   initialContext: string;
   clientPainPoints: string;
@@ -117,6 +175,8 @@ export interface StructuredLiveResponse {
   askNext: string;
   whyThisResponse: string;
   alternativeResponse: string;
+  technicalExplanation?: string;
+  businessContext?: string;
   rawFallback: string;
 }
 
@@ -155,6 +215,7 @@ export const DEFAULT_MY_PLAYBOOK: MyPlaybook = {
   id: "default",
   professionalIntro: "",
   technicalBackground: "",
+  verifiedSkills: "",
   servicesOffered: "",
   targetIndustries: "",
   idealClientProfile: "",
@@ -165,6 +226,7 @@ export const DEFAULT_MY_PLAYBOOK: MyPlaybook = {
   deliveryTimelines: "",
   portfolioProjects: "",
   verifiedCaseStudies: "",
+  previousExperience: "",
   faqs: "",
   commonObjections: "",
   trialOptions: "",
@@ -197,6 +259,7 @@ export const DEFAULT_CLIENT_INTELLIGENCE: ClientIntelligence = {
   timeline: "Unknown",
   interestLevel: "Unknown",
   serviceFit: "Unknown",
+  opportunityStatus: "Unknown",
 };
 
 export const DEFAULT_SALES_HUD_STATE: SalesHudState = {
@@ -216,3 +279,151 @@ export const DEFAULT_SALES_HUD_STATE: SalesHudState = {
 
 export const SALES_PRECALL_STORAGE_KEY = "pluely_sales_precall_context";
 export const MY_PLAYBOOK_STORAGE_KEY = "pluely_my_playbook";
+
+export type InteractionSourceType =
+  | "call"
+  | "email"
+  | "whatsapp"
+  | "linkedin"
+  | "meeting_note"
+  | "imported_doc"
+  | "manual_note";
+
+export type VerificationStatus =
+  | "confirmed_fact"
+  | "client_statement"
+  | "ai_inference"
+  | "unknown";
+
+export type ConfidenceLevel = "high" | "medium" | "low";
+
+export interface ClientInteraction {
+  id: string;
+  clientId: string;
+  sourceType: InteractionSourceType;
+  sender: string;
+  title: string;
+  content: string;
+  confidence: ConfidenceLevel;
+  verificationStatus: VerificationStatus;
+  sourceRef: string;
+  occurredAt: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type OpportunityCategory =
+  | "direct_fit"
+  | "partial_fit"
+  | "new_opportunity"
+  | "outside_capabilities";
+
+export interface SolutionAssessment15 {
+  problemStatement: string;
+  proposedProductOrService: string;
+  targetUsers: string;
+  coreFeatures: string[];
+  optionalFeatures: string[];
+  suggestedArchitecture: string;
+  technologyPossibilities: string[];
+  requiredIntegrations: string[];
+  technicalDependencies: string[];
+  securityAndPrivacyRisks: string[];
+  unknownRequirements: string[];
+  feasibilityAssessment: string;
+  scopeConsiderations: string;
+  possibleDeliveryApproach: string;
+  questionsBeforeEstimating: string[];
+  verifiedFactsNote?: string;
+  assumptionsNote?: string;
+}
+
+export interface OpportunityRecord {
+  id: string;
+  clientId: string;
+  title: string;
+  category: OpportunityCategory;
+  problemStatement: string;
+  proposedSolution: string;
+  feasibilityStatus: "viable" | "needs_discovery" | "partial_fit" | "out_of_scope";
+  commercialValue: string;
+  assessment: Partial<SolutionAssessment15>;
+  nextStep: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ClientCommitment {
+  id: string;
+  clientId: string;
+  conversationId: string;
+  owner: "me" | "client";
+  description: string;
+  status: "pending" | "completed" | "cancelled";
+  dueDate: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ResearchRecord {
+  id: string;
+  clientId: string;
+  query: string;
+  anonymizedQuery: string;
+  sourceTitle: string;
+  sourceUrl: string;
+  publicationDate: string;
+  supportingEvidence: string;
+  aiAnalysis: string;
+  assumptions: string;
+  retrievedAt: number;
+}
+
+export interface DraftMessage {
+  id: string;
+  clientId: string;
+  channel: "email" | "whatsapp" | "linkedin";
+  subject: string;
+  body: string;
+  status: "draft" | "approved" | "sent" | "discarded";
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type SignalKind =
+  | "Interest"
+  | "Hesitation"
+  | "Confusion"
+  | "Concern"
+  | "Urgency"
+  | "Price sensitivity"
+  | "Trust-building"
+  | "Lack of clarity"
+  | "Decision readiness";
+
+export interface SignalDetection {
+  signal: SignalKind;
+  evidenceQuote: string;
+  isInference: true;
+  confidence: ConfidenceLevel;
+  recommendedAction: string;
+}
+
+export interface PreCallBrief {
+  clientId: string;
+  clientLabel: string;
+  clientBackground: string;
+  previousSummary: string;
+  currentBusinessContext: string;
+  knownPainPoints: string[];
+  pendingCommitments: string[];
+  unansweredQuestions: string[];
+  discussionTopics: string[];
+  rapportStrategy: string;
+  discoveryQuestions: string[];
+  meetingObjective: string;
+  potentialRisks: string[];
+  recommendedNextSteps: string[];
+  isReturningClient: boolean;
+  generatedAt: number;
+}

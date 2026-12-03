@@ -4,12 +4,14 @@ import {
   CallStage,
   IntelligenceStatus,
   SalesHudState,
+  SignalDetection,
 } from "@/lib/sales-hud";
 import { cn } from "@/lib/utils";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 
 interface SalesHudProps {
   state: SalesHudState;
+  signals?: SignalDetection[];
 }
 
 const SIGNAL_STYLES: Record<
@@ -36,7 +38,7 @@ const STATUS_STYLES: Record<IntelligenceStatus, string> = {
   Confirmed: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
 };
 
-export const SalesHud = ({ state }: SalesHudProps) => {
+export const SalesHud = ({ state, signals = [] }: SalesHudProps) => {
   const [expanded, setExpanded] = useState(false);
   const signal = SIGNAL_STYLES[state.closingSignal];
   const stageLabel =
@@ -53,7 +55,7 @@ export const SalesHud = ({ state }: SalesHudProps) => {
     { key: "budget", label: "Budget", status: state.intelligence.budget },
     {
       key: "decisionMaker",
-      label: "Decision Maker",
+      label: "Authority",
       status: state.intelligence.decisionMaker,
     },
     { key: "timeline", label: "Timeline", status: state.intelligence.timeline },
@@ -66,6 +68,11 @@ export const SalesHud = ({ state }: SalesHudProps) => {
       key: "serviceFit",
       label: "Service Fit",
       status: state.intelligence.serviceFit,
+    },
+    {
+      key: "opportunityStatus",
+      label: "Opportunity",
+      status: state.intelligence.opportunityStatus ?? "Unknown",
     },
   ];
 
@@ -98,7 +105,7 @@ export const SalesHud = ({ state }: SalesHudProps) => {
           type="button"
           onClick={() => setExpanded((prev) => !prev)}
           className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground px-1.5 py-0.5 rounded hover:bg-muted/50 flex-shrink-0"
-          title={expanded ? "Collapse intelligence" : "Expand 6-dimension intelligence"}
+          title={expanded ? "Collapse intelligence" : "Expand 7-dimension intelligence"}
         >
           <span>
             {confirmedCount}✓ {identifiedCount}•
@@ -120,10 +127,10 @@ export const SalesHud = ({ state }: SalesHudProps) => {
         </p>
       )}
 
-      {/* Expanded 6-dimension Client Intelligence + Keywords */}
+      {/* Expanded 7-dimension Client Intelligence + Signals + Keywords */}
       {expanded && (
         <div className="pt-1.5 border-t border-border/40 space-y-2">
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-4 gap-1.5">
             {dimensions.map((item) => (
               <div
                 key={item.key}
@@ -137,6 +144,29 @@ export const SalesHud = ({ state }: SalesHudProps) => {
               </div>
             ))}
           </div>
+
+          {signals.length > 0 && (
+            <div className="space-y-1">
+              {signals.map((sig, i) => (
+                <div
+                  key={`${sig.signal}-${i}`}
+                  className="rounded border border-amber-500/30 bg-amber-500/5 px-2 py-1 text-[10px] space-y-0.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-amber-400">
+                      {sig.signal}
+                    </span>
+                    <span className="text-[9px] text-muted-foreground">
+                      Inference · {sig.confidence} confidence
+                    </span>
+                  </div>
+                  <p className="text-muted-foreground italic truncate">
+                    “{sig.evidenceQuote}”
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
 
           {state.keywords.length > 0 && (
             <div className="flex items-center gap-1 flex-wrap">

@@ -5,6 +5,7 @@ interface DbMyPlaybook {
   id: string;
   professional_intro: string;
   technical_background: string;
+  verified_skills?: string;
   services_offered: string;
   target_industries: string;
   ideal_client_profile: string;
@@ -15,6 +16,7 @@ interface DbMyPlaybook {
   delivery_timelines: string;
   portfolio_projects: string;
   verified_case_studies: string;
+  previous_experience?: string;
   faqs: string;
   common_objections: string;
   trial_options: string;
@@ -25,26 +27,28 @@ interface DbMyPlaybook {
 function mapPlaybookRow(row: DbMyPlaybook): MyPlaybook {
   return {
     id: row.id,
-    professionalIntro: row.professional_intro,
-    technicalBackground: row.technical_background,
-    servicesOffered: row.services_offered,
-    targetIndustries: row.target_industries,
-    idealClientProfile: row.ideal_client_profile,
-    valueProposition: row.value_proposition,
-    pricingConditions: row.pricing_conditions,
-    scopeLimitations: row.scope_limitations,
-    deliveryCapabilities: row.delivery_capabilities,
-    deliveryTimelines: row.delivery_timelines,
-    portfolioProjects: row.portfolio_projects,
-    verifiedCaseStudies: row.verified_case_studies,
-    faqs: row.faqs,
-    commonObjections: row.common_objections,
-    trialOptions: row.trial_options,
-    neverPromiseClaims: row.never_promise_claims,
-    updatedAt: row.updated_at,
-    myServiceOffer: row.services_offered,
-    hardScopeLimits: row.scope_limitations || row.never_promise_claims,
-    proofPoints: row.verified_case_studies || row.portfolio_projects,
+    professionalIntro: row.professional_intro ?? "",
+    technicalBackground: row.technical_background ?? "",
+    verifiedSkills: row.verified_skills ?? "",
+    servicesOffered: row.services_offered ?? "",
+    targetIndustries: row.target_industries ?? "",
+    idealClientProfile: row.ideal_client_profile ?? "",
+    valueProposition: row.value_proposition ?? "",
+    pricingConditions: row.pricing_conditions ?? "",
+    scopeLimitations: row.scope_limitations ?? "",
+    deliveryCapabilities: row.delivery_capabilities ?? "",
+    deliveryTimelines: row.delivery_timelines ?? "",
+    portfolioProjects: row.portfolio_projects ?? "",
+    verifiedCaseStudies: row.verified_case_studies ?? "",
+    previousExperience: row.previous_experience ?? "",
+    faqs: row.faqs ?? "",
+    commonObjections: row.common_objections ?? "",
+    trialOptions: row.trial_options ?? "",
+    neverPromiseClaims: row.never_promise_claims ?? "",
+    updatedAt: row.updated_at ?? 0,
+    myServiceOffer: row.services_offered ?? "",
+    hardScopeLimits: row.scope_limitations || row.never_promise_claims || "",
+    proofPoints: row.verified_case_studies || row.portfolio_projects || "",
   };
 }
 
@@ -71,15 +75,17 @@ export async function saveMyPlaybook(playbook: MyPlaybook): Promise<MyPlaybook> 
 
   await db.execute(
     `INSERT INTO my_playbook (
-      id, professional_intro, technical_background, services_offered,
+      id, professional_intro, technical_background, verified_skills, services_offered,
       target_industries, ideal_client_profile, value_proposition,
       pricing_conditions, scope_limitations, delivery_capabilities,
       delivery_timelines, portfolio_projects, verified_case_studies,
-      faqs, common_objections, trial_options, never_promise_claims, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      previous_experience, faqs, common_objections, trial_options,
+      never_promise_claims, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       professional_intro = excluded.professional_intro,
       technical_background = excluded.technical_background,
+      verified_skills = excluded.verified_skills,
       services_offered = excluded.services_offered,
       target_industries = excluded.target_industries,
       ideal_client_profile = excluded.ideal_client_profile,
@@ -90,6 +96,7 @@ export async function saveMyPlaybook(playbook: MyPlaybook): Promise<MyPlaybook> 
       delivery_timelines = excluded.delivery_timelines,
       portfolio_projects = excluded.portfolio_projects,
       verified_case_studies = excluded.verified_case_studies,
+      previous_experience = excluded.previous_experience,
       faqs = excluded.faqs,
       common_objections = excluded.common_objections,
       trial_options = excluded.trial_options,
@@ -99,6 +106,7 @@ export async function saveMyPlaybook(playbook: MyPlaybook): Promise<MyPlaybook> 
       "default",
       playbook.professionalIntro ?? "",
       playbook.technicalBackground ?? "",
+      playbook.verifiedSkills ?? "",
       servicesOffered,
       playbook.targetIndustries ?? "",
       playbook.idealClientProfile ?? "",
@@ -109,6 +117,7 @@ export async function saveMyPlaybook(playbook: MyPlaybook): Promise<MyPlaybook> 
       playbook.deliveryTimelines ?? "",
       playbook.portfolioProjects ?? "",
       verifiedCaseStudies,
+      playbook.previousExperience ?? "",
       playbook.faqs ?? "",
       playbook.commonObjections ?? "",
       playbook.trialOptions ?? "",
@@ -123,9 +132,9 @@ export async function saveMyPlaybook(playbook: MyPlaybook): Promise<MyPlaybook> 
     servicesOffered,
     scopeLimitations,
     verifiedCaseStudies,
+    updatedAt,
     myServiceOffer: servicesOffered,
     hardScopeLimits: scopeLimitations || playbook.neverPromiseClaims,
     proofPoints: verifiedCaseStudies || playbook.portfolioProjects,
-    updatedAt,
   };
 }
