@@ -1,12 +1,11 @@
 [package]
 name = "pluely"
 version = "0.1.9"
-description = "The Open Source Alternative to Cluely - A lightning-fast, privacy-first AI assistant that works seamlessly during meetings, interviews, and conversations without anyone knowing."
-authors = ["Srikanth Nani <mail@srikanthnani.com>"]
+description = "CallPilot AI - Local-first Windows 11 desktop AI Live Call & Deal Intelligence Assistant."
+authors = ["Mohit Singh Rawat <devwithmohit@users.noreply.github.com>"]
 license = "GPL-3.0"
-repository = "https://github.com/iamsrikanthnani/pluely"
-homepage = "https://github.com/iamsrikanthnani/pluely"
-documentation = "https://github.com/iamsrikanthnani/pluely/wiki"
+repository = "https://github.com/devwithmohit/callpilot-ai"
+documentation = "https://github.com/devwithmohit/callpilot-ai#readme"
 readme = "../README.md"
 keywords = ["ai-assistant", "tauri", "desktop-app", "privacy-first", "meeting-assistant"]
 categories = ["gui", "multimedia", "accessibility", "science", "development-tools"]
